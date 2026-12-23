@@ -70,3 +70,7 @@ app.include_router(cart_router)
 from backend.api.orders import router as orders_router
 
 app.include_router(orders_router)
+
+from backend.api.placement import router as placement_router
+
+app.include_router(placement_router)
