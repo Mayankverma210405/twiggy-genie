@@ -1,8 +1,10 @@
+import logging
+from uuid import uuid4
 from psycopg.rows import dict_row
 
 from backend.database.connection import (
     get_connection,
-    retry_disconnect
+    LostConnection
 )
 
 from backend.services.search import KIND
@@ -112,333 +114,212 @@ def validate_basket(user, items, dishes):
     return total
 
 
-# Modify a cart inside one transaction
-@retry_disconnect(read_only=False)
 def edit_cart(uid, edit: CartEdit):
 
-    with get_connection() as conn:
+    # One unique ID for this server-side operation
+    edit_id = str(uuid4())
 
-        with conn.cursor(row_factory=dict_row) as cur:
+    expected = edit.expected_version
 
-            # Create an empty cart if this is the first edit
-            cur.execute("""
-                INSERT INTO carts (user_id)
-                VALUES (%s)
-                ON CONFLICT (user_id) DO NOTHING
-            """, (uid,))
+    result = None
 
-            # Lock the cart and read current profile restrictions
-            cur.execute("""
-                SELECT
-                    c.version,
-                    p.diet,
-                    p.allergens,
-                    p.city,
-                    p.budget
+    # Allow one recovery attempt
+    for attempt in range(2):
 
-                FROM carts c
+        try:
 
-                JOIN user_profiles p
-                    ON p.user_id = c.user_id
+            with get_connection() as conn, conn.cursor(
+                row_factory=dict_row
+            ) as cur:
 
-                WHERE c.user_id = %s
-
-                FOR UPDATE OF c
-                FOR SHARE OF p
-
-            """, (uid,))
-
-            user = cur.fetchone()
-
-            version = user["version"]
-
-            # Reject edits based on an outdated cart
-            if (
-                edit.expected_version is not None
-                and edit.expected_version != version
-            ):
-                raise CartError("STALE_CART")
-
-            # Retrieve current cart items
-            cur.execute("""
-                SELECT dish_id, quantity
-
-                FROM cart_items
-
-                WHERE user_id = %s
-            """, (uid,))
-
-            old = {
-                row["dish_id"]: row["quantity"]
-                for row in cur.fetchall()
-            }
-
-            # Construct proposed changes
-            items = propose(old, edit)
-
-            # Retrieve trusted dish information
-            cur.execute("""
-                SELECT
-                    d.id,
-                    d.name,
-                    d.price,
-                    d.restaurant_id,
-                    d.veg_type,
-                    d.jain_friendly,
-                    d.allergens,
-                    r.is_open,
-                    r.city
-
-                FROM dishes d
-
-                JOIN restaurants r
-                    ON r.id = d.restaurant_id
-
-                WHERE d.id = ANY(%s::text[])
-
-                ORDER BY d.id
-
-                FOR SHARE OF d, r
-
-            """, (list(items),))
-
-            dishes = {
-                row["id"]: row
-                for row in cur.fetchall()
-            }
-
-            # Validate before modifying stored items
-            total = validate_basket(
-                user,
-                items,
-                dishes
-            )
-
-            if old != items:
-
-                # Delete removed or replaced dishes
-                for key in old.keys() - items.keys():
-
-                    cur.execute("""
-                        DELETE FROM cart_items
-
-                        WHERE user_id = %s
-                            AND dish_id = %s
-                    """, (uid, key))
-
-                # Insert new dishes or update quantities
-                for key, qty in items.items():
-
-                    if old.get(key) != qty:
-
-                        cur.execute("""
-                            INSERT INTO cart_items (
-                                user_id,
-                                dish_id,
-                                quantity
-                            )
-                            VALUES (%s, %s, %s)
-
-                            ON CONFLICT (user_id, dish_id)
-
-                            DO UPDATE SET
-                                quantity = EXCLUDED.quantity
-
-                        """, (uid, key, qty))
-
-                # Increment version after successful changes
+                # Ensure the customer has a cart
                 cur.execute("""
-                    UPDATE carts
-
-                    SET version = version + 1
-
-                    WHERE user_id = %s
+                    INSERT INTO carts (user_id)
+                    VALUES (%s)
+                    ON CONFLICT (user_id) DO NOTHING
                 """, (uid,))
 
-                version += 1
-
-            # Build the updated cart response
-            lines = [
-
-                {
-                    "dish_id": key,
-                    "quantity": items[key],
-                    "price": dish["price"],
-                    "name": dish["name"],
-                    "restaurant_id": dish["restaurant_id"]
-                }
-
-                for key, dish in dishes.items()
-            ]
-
-            return {
-                "version": version,
-                "items": lines,
-                "total": total
-            }
-
-
-# Modify a cart inside one transaction
-@retry_disconnect(read_only=False)
-def edit_cart(uid, edit: CartEdit):
-
-    with get_connection() as conn:
-
-        with conn.cursor(row_factory=dict_row) as cur:
-
-            # Create an empty cart if this is the first edit
-            cur.execute("""
-                INSERT INTO carts (user_id)
-                VALUES (%s)
-                ON CONFLICT (user_id) DO NOTHING
-            """, (uid,))
-
-            # Lock the cart and read current profile restrictions
-            cur.execute("""
-                SELECT
-                    c.version,
-                    p.diet,
-                    p.allergens,
-                    p.city,
-                    p.budget
-
-                FROM carts c
-
-                JOIN user_profiles p
-                    ON p.user_id = c.user_id
-
-                WHERE c.user_id = %s
-
-                FOR UPDATE OF c
-                FOR SHARE OF p
-
-            """, (uid,))
-
-            user = cur.fetchone()
-
-            version = user["version"]
-
-            # Reject edits based on an outdated cart
-            if (
-                edit.expected_version is not None
-                and edit.expected_version != version
-            ):
-                raise CartError("STALE_CART")
-
-            # Retrieve current cart items
-            cur.execute("""
-                SELECT dish_id, quantity
-
-                FROM cart_items
-
-                WHERE user_id = %s
-            """, (uid,))
-
-            old = {
-                row["dish_id"]: row["quantity"]
-                for row in cur.fetchall()
-            }
-
-            # Construct proposed changes
-            items = propose(old, edit)
-
-            # Retrieve trusted dish information
-            cur.execute("""
-                SELECT
-                    d.id,
-                    d.name,
-                    d.price,
-                    d.restaurant_id,
-                    d.veg_type,
-                    d.jain_friendly,
-                    d.allergens,
-                    r.is_open,
-                    r.city
-
-                FROM dishes d
-
-                JOIN restaurants r
-                    ON r.id = d.restaurant_id
-
-                WHERE d.id = ANY(%s::text[])
-
-                ORDER BY d.id
-
-                FOR SHARE OF d, r
-
-            """, (list(items),))
-
-            dishes = {
-                row["id"]: row
-                for row in cur.fetchall()
-            }
-
-            # Validate before modifying stored items
-            total = validate_basket(
-                user,
-                items,
-                dishes
-            )
-
-            if old != items:
-
-                # Delete removed or replaced dishes
-                for key in old.keys() - items.keys():
-
-                    cur.execute("""
-                        DELETE FROM cart_items
-
-                        WHERE user_id = %s
-                            AND dish_id = %s
-                    """, (uid, key))
-
-                # Insert new dishes or update quantities
-                for key, qty in items.items():
-
-                    if old.get(key) != qty:
-
-                        cur.execute("""
-                            INSERT INTO cart_items (
-                                user_id,
-                                dish_id,
-                                quantity
-                            )
-                            VALUES (%s, %s, %s)
-
-                            ON CONFLICT (user_id, dish_id)
-
-                            DO UPDATE SET
-                                quantity = EXCLUDED.quantity
-
-                        """, (uid, key, qty))
-
-                # Increment version after successful changes
+                # Lock the cart and read its latest state
                 cur.execute("""
-                    UPDATE carts
+                    SELECT
+                        c.version,
+                        c.last_edit_id,
+                        p.diet,
+                        p.allergens,
+                        p.city,
+                        p.budget
 
-                    SET version = version + 1
+                    FROM carts c
 
-                    WHERE user_id = %s
+                    JOIN user_profiles p
+                        ON p.user_id = c.user_id
+
+                    WHERE c.user_id = %s
+
+                    FOR UPDATE OF c FOR SHARE OF p
                 """, (uid,))
 
-                version += 1
+                user = cur.fetchone()
 
-            # Build the updated cart response
-            lines = [
+                version = user["version"]
 
-                {
-                    "dish_id": key,
-                    "quantity": items[key],
-                    "price": dish["price"],
-                    "name": dish["name"],
-                    "restaurant_id": dish["restaurant_id"]
-                }
+                # Recover an already committed modification
+                if (
+                    result is not None
+                    and str(user["last_edit_id"]) == edit_id
+                    and version == result["version"]
+                ):
+                    return result
 
-                for key, dish in dishes.items()
-            ]
+                # Reject changes made against outdated data
+                if (
+                    expected is not None
+                    and version != expected
+                ):
+                    raise CartError("STALE_CART")
 
-            return {
-                "version": version,
-                "items": lines,
-                "total": total
-            }
+                # Remember the original version during recovery
+                expected = version
+
+                result = apply_edit(
+                    cur,
+                    uid,
+                    user,
+                    edit,
+                    edit_id
+                )
+
+            return result
+
+        except LostConnection:
+
+            if attempt:
+                raise
+
+            logging.getLogger("uvicorn.error").warning(
+                "Cart connection lost. "
+                "Checking the edit ID and version once."
+            )
+
+
+# Apply validated cart changes within the locked transaction
+def apply_edit(cur, uid, user, edit, edit_id):
+
+    version = user["version"]
+
+    cur.execute("""
+        SELECT dish_id, quantity
+
+        FROM cart_items
+
+        WHERE user_id = %s
+    """, (uid,))
+
+    old = {
+        row["dish_id"]: row["quantity"]
+        for row in cur.fetchall()
+    }
+
+    # Construct proposed changes
+    items = propose(old, edit)
+
+    # Retrieve trusted dish information
+    cur.execute("""
+        SELECT
+            d.id,
+            d.name,
+            d.price,
+            d.restaurant_id,
+            d.veg_type,
+            d.jain_friendly,
+            d.allergens,
+            r.is_open,
+            r.city
+
+        FROM dishes d
+
+        JOIN restaurants r
+            ON r.id = d.restaurant_id
+
+        WHERE d.id = ANY(%s::text[])
+
+        ORDER BY d.id
+
+        FOR SHARE OF d, r
+
+    """, (list(items),))
+
+    dishes = {
+        row["id"]: row
+        for row in cur.fetchall()
+    }
+
+    # Validate before modifying stored items
+    total = validate_basket(
+        user,
+        items,
+        dishes
+    )
+
+    if old != items:
+
+        # Delete removed or replaced dishes
+        for key in old.keys() - items.keys():
+
+            cur.execute("""
+                DELETE FROM cart_items
+
+                WHERE user_id = %s
+                    AND dish_id = %s
+            """, (uid, key))
+
+        # Insert new dishes or update quantities
+        for key, qty in items.items():
+
+            if old.get(key) != qty:
+
+                cur.execute("""
+                    INSERT INTO cart_items (
+                        user_id,
+                        dish_id,
+                        quantity
+                    )
+                    VALUES (%s, %s, %s)
+
+                    ON CONFLICT (user_id, dish_id)
+
+                    DO UPDATE SET
+                        quantity = EXCLUDED.quantity
+
+                """, (uid, key, qty))
+
+        # Increment version after successful changes
+        cur.execute("""
+            UPDATE carts
+
+            SET version = version + 1, last_edit_id = %s
+
+            WHERE user_id = %s
+        """, (edit_id, uid))
+
+        version += 1
+
+    # Build the updated cart response
+    lines = [
+
+        {
+            "dish_id": key,
+            "quantity": items[key],
+            "price": dish["price"],
+            "name": dish["name"],
+            "restaurant_id": dish["restaurant_id"]
+        }
+
+        for key, dish in dishes.items()
+    ]
+
+    return {
+        "version": version,
+        "items": lines,
+        "total": total
+    }

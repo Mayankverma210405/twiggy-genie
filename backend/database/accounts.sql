@@ -49,3 +49,6 @@ CREATE TABLE IF NOT EXISTS cart_items (
 
     PRIMARY KEY (user_id, dish_id)
 );
+
+ALTER TABLE public.carts
+ADD COLUMN IF NOT EXISTS last_edit_id UUID;

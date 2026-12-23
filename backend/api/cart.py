@@ -1,3 +1,4 @@
+from psycopg import OperationalError
 from fastapi import APIRouter, Depends, HTTPException
 
 from backend.api.auth import current_user
@@ -25,6 +26,12 @@ def update_cart(
             user["user_id"],
             edit
         )
+
+    except OperationalError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="CART_UNAVAILABLE_CHECK_CART"
+        ) from exc
 
     except CartError as exc:
 
