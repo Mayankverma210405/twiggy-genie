@@ -1,3 +1,5 @@
+from backend.api.search import router as search_router
+from backend.api.catalogue import router as catalogue_router
 from fastapi import FastAPI
 
 # Create the main FastAPI application
@@ -25,3 +27,10 @@ def health_check():
         "status": "healthy",
         "service": "twiggy-commerce-api"
     }
+
+
+# Register restaurant and menu endpoints
+app.include_router(catalogue_router)
+
+# Register restaurant search endpoint
+app.include_router(search_router)
