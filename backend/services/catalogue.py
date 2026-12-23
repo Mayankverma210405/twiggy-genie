@@ -1,9 +1,11 @@
+from backend.database.connection import retry_disconnect
 from psycopg.rows import dict_row
 
 from backend.database.connection import get_connection
 from backend.schemas.catalogue import Menu
 
 
+@retry_disconnect(read_only=True)
 def get_menu(restaurant_id: str) -> Menu | None:
 
     # Connect to PostgreSQL

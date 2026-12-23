@@ -1,3 +1,4 @@
+from backend.database.connection import retry_disconnect
 from math import radians, sin, cos, asin, sqrt, ceil
 
 from psycopg.rows import dict_row
@@ -56,6 +57,7 @@ def distance_km(lat1, lng1, lat2, lng2):
 
 # Search restaurants and return eligible recommendations
 
+@retry_disconnect(read_only=True)
 def search_restaurants(f: SearchFilters) -> list[Match]:
 
     city = f.city.lower()

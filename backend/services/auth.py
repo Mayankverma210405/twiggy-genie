@@ -1,3 +1,4 @@
+from backend.database.connection import retry_disconnect
 import hashlib
 import secrets
 
@@ -38,6 +39,7 @@ def issue_session(cur, user_id):
 
 
 # Create a fresh competition evaluation account
+@retry_disconnect(read_only=False)
 def create_eval_user(profile):
 
     with get_connection() as conn:
@@ -76,6 +78,7 @@ def create_eval_user(profile):
 
 
 # Resolve a token into its authenticated profile
+@retry_disconnect(read_only=True)
 def resolve_token(token: str):
 
     with get_connection() as conn:
@@ -88,7 +91,7 @@ def resolve_token(token: str):
                     p.diet,
                     p.allergens,
                     p.city,
-                    p.budget
+                    p.budget, p.address
 
                 FROM sessions s
 

@@ -1,3 +1,6 @@
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from backend.api.accounts import router as accounts_router
 from backend.api.auth import router as auth_router
 from backend.api.search import router as search_router
 from backend.api.catalogue import router as catalogue_router
@@ -38,3 +41,24 @@ app.include_router(search_router)
 
 # Register authentication endpoints
 app.include_router(auth_router)
+
+# Register customer accounts and shopping carts
+app.include_router(accounts_router)
+
+
+# Avoid returning sensitive request values in validation errors
+@app.exception_handler(RequestValidationError)
+async def safe_validation_errors(request, exc):
+
+    errors = [
+        {
+            "loc": error["loc"],
+            "type": error["type"]
+        }
+        for error in exc.errors()
+    ]
+
+    return JSONResponse(
+        status_code=422,
+        content={"detail": errors}
+    )
