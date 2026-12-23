@@ -74,3 +74,7 @@ app.include_router(orders_router)
 from backend.api.placement import router as placement_router
 
 app.include_router(placement_router)
+
+from backend.api.tracking import router as tracking_router
+
+app.include_router(tracking_router)
