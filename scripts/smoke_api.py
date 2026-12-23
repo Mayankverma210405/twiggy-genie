@@ -17,6 +17,34 @@ if not (
 token = None
 
 
+def open_checked(req):
+    from urllib.error import URLError
+
+    try:
+        return urlopen(req, timeout=30)
+
+    except (URLError, ConnectionResetError) as exc:
+
+        reason = getattr(exc, "reason", exc)
+
+        # Never automatically replay a write
+        if req.get_method() != "GET":
+            raise
+
+        # Only retry connection resets
+        if not isinstance(reason, ConnectionResetError):
+            raise
+
+        print(
+            "WARNING: GET connection reset. Retrying once.",
+            file=sys.stderr
+        )
+
+        time.sleep(0.3)
+
+        return urlopen(req, timeout=30)
+
+
 def call(path, body=None, expected=200):
 
     headers = {
@@ -43,7 +71,7 @@ def call(path, body=None, expected=200):
     start = time.perf_counter()
 
     try:
-        response = urlopen(req, timeout=30)
+        response = open_checked(req)
 
     except HTTPError as exc:
         response = exc
