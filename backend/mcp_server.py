@@ -1,3 +1,19 @@
+from typing import NamedTuple, Callable
+
+from backend.api.orders import PreviewRequest, OrderPreview
+from backend.api.placement import PlaceRequest, PlaceResult
+from backend.api.tracking import CancelRequest, OrderStatus
+
+from backend.services.checkout import preview_order
+from backend.services.placement import place_order
+
+from backend.services.tracking import (
+    track_order,
+    cancel_order,
+    OrderNotFound,
+    TooLateToCancel
+)
+
 import logging
 
 from mcp.server.lowlevel import Server
@@ -76,102 +92,173 @@ class Cart(BaseModel):
     total: int
 
 
-# Allow MCP clients to discover available tools
+# Define the structure of a registered MCP tool
+class ToolSpec(NamedTuple):
+
+    description: str
+    inputs: type[BaseModel]
+    output: type[BaseModel]
+    run: Callable
+
+
+# Convert MCP cart input into our existing cart model
+def add_item(uid, data):
+
+    return edit_cart(
+        uid,
+        CartEdit(
+            action="add",
+            **data.model_dump()
+        )
+    )
+
+
+# Central registry of MCP tools
+TOOLS = {
+
+    "view_cart": ToolSpec(
+        "Read your cart, version and total in INR.",
+        Empty,
+        Cart,
+        lambda uid, data: view_cart(uid)
+    ),
+
+    "add_to_cart": ToolSpec(
+        "Add a dish. Send expected_version from "
+        "view_cart to prevent replay.",
+        AddItem,
+        Cart,
+        add_item
+    ),
+
+    "preview_order": ToolSpec(
+        "Show the current order and total. "
+        "Ask the customer before placing.",
+        PreviewRequest,
+        OrderPreview,
+        lambda uid, data: preview_order(
+            uid,
+            data.expected_version
+        )
+    ),
+
+    "place_order": ToolSpec(
+        "Use a confirmed preview ID. "
+        "If SECOND_CONFIRMATION_REQUIRED, "
+        "ask again before submitting both IDs.",
+        PlaceRequest,
+        PlaceResult,
+        lambda uid, data: place_order(
+            uid,
+            data.confirmation_id,
+            data.second_confirmation_id
+        )
+    ),
+
+    "track_order": ToolSpec(
+        "Track your own order by order_id.",
+        CancelRequest,
+        OrderStatus,
+        lambda uid, data: track_order(
+            uid,
+            data.order_id
+        )
+    ),
+
+    "cancel_order": ToolSpec(
+        "Cancel your own eligible order on request.",
+        CancelRequest,
+        OrderStatus,
+        lambda uid, data: cancel_order(
+            uid,
+            data.order_id
+        )
+    )
+}
+
+
+# Generate typed tool definitions for MCP clients
 @server.list_tools()
 async def tools():
 
     return [
         Tool(
-            name="view_cart",
-            description=(
-                "Read your current shopping cart, "
-                "cart version and total in INR."
-            ),
-            inputSchema=Empty.model_json_schema(),
-            outputSchema=Cart.model_json_schema()
-        ),
-
-        Tool(
-            name="add_to_cart",
-            description=(
-                "Add a dish to your shopping cart. "
-                "Send the current cart version as "
-                "expected_version to prevent replay."
-            ),
-            inputSchema=AddItem.model_json_schema(),
-            outputSchema=Cart.model_json_schema()
+            name=name,
+            description=spec.description,
+            inputSchema=spec.inputs.model_json_schema(),
+            outputSchema=spec.output.model_json_schema()
         )
+        for name, spec in TOOLS.items()
     ]
 
 
-# Execute a tool requested by an MCP client
+# Execute an authenticated tool request
 @server.call_tool()
 async def call(name, arguments):
 
-    # Retrieve the authenticated identity
     uid = server.request_context.request.state.user_id
 
-    if name not in {"view_cart", "add_to_cart"}:
+    spec = TOOLS.get(name)
+
+    if spec is None:
         raise ValueError("UNKNOWN_TOOL")
 
-    # Validate the supplied arguments
+    # Validate the input before executing any service
     try:
 
-        model = Empty if name == "view_cart" else AddItem
-
-        data = model.model_validate(arguments)
+        data = spec.inputs.model_validate(arguments)
 
     except ValidationError:
+
         raise ValueError("INVALID_ARGUMENTS") from None
 
     try:
 
-        if name == "view_cart":
-
-            result = await run_in_threadpool(
-                view_cart,
-                uid
-            )
-
-        else:
-
-            # Reuse our existing cart validation
-            edit = CartEdit(
-                action="add",
-                **data.model_dump()
-            )
-
-            result = await run_in_threadpool(
-                edit_cart,
-                uid,
-                edit
-            )
+        # Execute synchronous database operations safely
+        result = await run_in_threadpool(
+            spec.run,
+            uid,
+            data
+        )
 
         # Validate the outgoing response
-        return Cart.model_validate(
-            result
-        ).model_dump(mode="json")
+        validated = spec.output.model_validate(result)
+
+        return validated.model_dump(
+            mode="json",
+            exclude_unset=True
+        )
 
     except CartError as exc:
 
         raise ValueError(str(exc)) from None
 
+    except OrderNotFound:
+
+        raise ValueError("ORDER_NOT_FOUND") from None
+
+    except TooLateToCancel:
+
+        raise ValueError("TOO_LATE_TO_CANCEL") from None
+
     except OperationalError:
 
-        raise ValueError(
-            "CART_UNAVAILABLE_CHECK_CART"
-        ) from None
+        message = {
+            "add_to_cart": "CART_UNAVAILABLE_CHECK_CART",
+            "place_order": "CHECK_ORDER_BEFORE_RETRY",
+            "cancel_order": "CHECK_ORDER_BEFORE_RETRY"
+        }.get(name, "SERVICE_UNAVAILABLE")
+
+        raise ValueError(message) from None
 
     except Exception:
 
-        log.exception("MCP cart tool failed")
+        log.exception("MCP tool failed: %s", name)
 
-        raise ValueError(
-            "CART_TOOL_FAILED"
-        ) from None
+        raise ValueError("TOOL_FAILED") from None
 
 
-# Restrict this development server to local hosts
+# Local development only
 security = TransportSecuritySettings(
 
     allowed_hosts=[
