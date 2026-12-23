@@ -1,3 +1,4 @@
+from backend.api.cart import router as cart_router
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from backend.api.accounts import router as accounts_router
@@ -62,3 +63,6 @@ async def safe_validation_errors(request, exc):
         status_code=422,
         content={"detail": errors}
     )
+
+# Register authenticated cart mutations
+app.include_router(cart_router)
