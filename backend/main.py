@@ -66,3 +66,7 @@ async def safe_validation_errors(request, exc):
 
 # Register authenticated cart mutations
 app.include_router(cart_router)
+
+from backend.api.orders import router as orders_router
+
+app.include_router(orders_router)
