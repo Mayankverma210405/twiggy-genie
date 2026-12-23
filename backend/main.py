@@ -1,3 +1,4 @@
+from backend.api.auth import router as auth_router
 from backend.api.search import router as search_router
 from backend.api.catalogue import router as catalogue_router
 from fastapi import FastAPI
@@ -34,3 +35,6 @@ app.include_router(catalogue_router)
 
 # Register restaurant search endpoint
 app.include_router(search_router)
+
+# Register authentication endpoints
+app.include_router(auth_router)

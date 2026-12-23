@@ -21,7 +21,20 @@ def search(**params):
             return response.status, json.load(response)
 
     except HTTPError as error:
-        return error.code, json.load(error)
+        label = f"GET /api/restaurants/search diet={params.get('diet')}"
+        with error:
+            if error.code >= 500:
+                raise AssertionError(
+                    f"{label} returned HTTP {error.code}. Check Uvicorn logs."
+                ) from None
+
+            try:
+                return error.code, json.load(error)
+
+            except ValueError:
+                raise AssertionError(
+                    f"{label} returned HTTP {error.code} with invalid JSON"
+                ) from None
 
 
 class SearchTests(unittest.TestCase):
