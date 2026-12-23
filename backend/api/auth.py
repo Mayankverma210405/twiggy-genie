@@ -1,3 +1,4 @@
+from psycopg import OperationalError
 from typing import Literal
 
 from fastapi import (
@@ -69,7 +70,15 @@ def eval_token(
 
     response.headers["Cache-Control"] = "no-store"
 
-    token = create_eval_user(profile)
+    try:
+        token = create_eval_user(profile)
+
+    except OperationalError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="EVAL_TOKEN_UNAVAILABLE",
+            headers={"Cache-Control": "no-store"}
+        ) from exc
 
     return {"token": token}
 

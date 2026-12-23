@@ -1,3 +1,5 @@
+from psycopg import OperationalError
+from backend.database.connection import LostConnection
 from backend.database.connection import retry_disconnect
 import hashlib
 import secrets
@@ -42,39 +44,63 @@ def issue_session(cur, user_id):
 @retry_disconnect(read_only=False)
 def create_eval_user(profile):
 
-    with get_connection() as conn:
+    try:
+        with get_connection() as conn:
 
-        with conn.cursor() as cur:
+            with conn.cursor() as cur:
 
-            # Create a new identity
-            cur.execute("""
-                INSERT INTO users (is_eval)
-                VALUES (TRUE)
-                RETURNING id
-            """)
+                # Create a new identity
+                cur.execute("""
+                    INSERT INTO users (is_eval)
+                    VALUES (TRUE)
+                    RETURNING id
+                """)
 
-            user_id = cur.fetchone()[0]
+                user_id = cur.fetchone()[0]
 
-            # Store profile constraints
-            cur.execute("""
-                INSERT INTO user_profiles (
+                # Store profile constraints
+                cur.execute("""
+                    INSERT INTO user_profiles (
+                        user_id,
+                        diet,
+                        allergens,
+                        city,
+                        budget
+                    )
+                    VALUES (%s, %s, %s, %s, %s)
+                """, (
                     user_id,
-                    diet,
-                    allergens,
-                    city,
-                    budget
-                )
-                VALUES (%s, %s, %s, %s, %s)
-            """, (
-                user_id,
-                profile.diet,
-                profile.allergens,
-                profile.city,
-                profile.budget
-            ))
+                    profile.diet,
+                    profile.allergens,
+                    profile.city,
+                    profile.budget
+                ))
 
-            # Create the user's authenticated session
-            return issue_session(cur, user_id)
+                # Create the user's authenticated session
+                token = issue_session(cur, user_id)
+    except LostConnection as exc:
+
+        # Existing retry logic handles pre-commit disconnects
+        if not exc.during_commit:
+            raise
+
+        # PostgreSQL may have committed successfully.
+        # Verify the original session without repeating inserts.
+        try:
+            saved = resolve_token(token)
+
+        except OperationalError as error:
+
+            # Prevent a failed verification from replaying a write
+            raise OperationalError(
+                "Session verification failed"
+            ) from error
+
+        # Only recover a session belonging to this exact user
+        if saved is None or str(saved["user_id"]) != str(user_id):
+            raise
+
+    return token
 
 
 # Resolve a token into its authenticated profile
