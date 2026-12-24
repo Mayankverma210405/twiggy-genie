@@ -33,7 +33,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from backend.main import app as commerce
+import os
 from backend.schemas.cart import CartEdit
 from backend.services.auth import resolve_token
 from backend.services.cart import view_cart
@@ -258,31 +258,79 @@ async def call(name, arguments):
         raise ValueError("TOOL_FAILED") from None
 
 
-# Local development only
-security = TransportSecuritySettings(
+# Official production hostname
+DOMAIN = "twiggy-genie-omega-gules.vercel.app"
 
-    allowed_hosts=[
+hosts = [DOMAIN]
+
+origins = ["https://" + DOMAIN]
+
+
+# Allow local development outside Vercel
+if os.getenv("VERCEL") != "1":
+
+    hosts.extend([
         "127.0.0.1:8001",
         "localhost:8001"
-    ],
+    ])
 
-    allowed_origins=[
+    origins.extend([
         "http://127.0.0.1:8001",
         "http://localhost:8001"
-    ]
+    ])
+
+
+# Preserve MCP DNS rebinding protection
+security = TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    allowed_hosts=hosts,
+    allowed_origins=origins
 )
 
 
-# Route requests between FastAPI and MCP
-async def app(scope, receive, send):
+# Route MCP and commerce requests independently
+class MCPGateway:
 
-    # Preserve existing commerce API endpoints
-    if (
-        scope["type"] != "http"
-        or scope["path"] != "/mcp"
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+
+        if (
+            scope["type"] == "http"
+            and scope["path"] == "/mcp"
+        ):
+
+            return await handle_mcp(
+                scope,
+                receive,
+                send
+            )
+
+        # Forward existing REST endpoints to FastAPI
+        return await self.app(
+            scope,
+            receive,
+            send
+        )
+
+
+# Authenticate and process MCP requests
+async def handle_mcp(scope, receive, send):
+
+    origins_sent = Request(scope).headers.getlist("origin")
+
+    if origins_sent and (
+        len(origins_sent) != 1
+        or origins_sent[0] not in origins
     ):
 
-        return await commerce(
+        error = JSONResponse(
+            {"detail": "INVALID_ORIGIN"},
+            status_code=403
+        )
+
+        return await error(
             scope,
             receive,
             send

@@ -1,3 +1,4 @@
+import os
 import asyncio
 
 from contextlib import asynccontextmanager
@@ -11,7 +12,10 @@ from mcp.client.streamable_http import (
 )
 
 
-BASE = "http://127.0.0.1:8001"
+BASE = {
+    "local": "http://127.0.0.1:8001",
+    "production": "https://twiggy-genie-omega-gules.vercel.app"
+}[os.getenv("TWIGGY_TARGET", "local")]
 
 URL = BASE + "/mcp"
 
