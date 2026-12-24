@@ -1,3 +1,5 @@
+from typing import Literal
+from pydantic import model_validator
 from typing import NamedTuple, Callable
 
 from backend.api.orders import PreviewRequest, OrderPreview
@@ -60,25 +62,21 @@ class Empty(BaseModel, extra="forbid"):
 
 
 # Input schema for adding a dish
-class AddItem(BaseModel, extra="forbid", strict=True):
+class AddItem(CartEdit, strict=True):
 
-    dish_id: str = Field(
-        pattern=r"^D[0-9]{4}$"
-    )
+    action: Literal["add", "set", "remove", "swap"] = "add"
 
-    quantity: int = Field(
-        default=1,
-        ge=1,
-        le=2147483647
-    )
+    dish_id: str = Field(pattern=r"^D[0-9]{4}$")
 
-    expected_version: int | None = Field(
-        default=None,
-        ge=0
-    )
+    @model_validator(mode="after")
+    def require_version(self):
+
+        if self.action != "add" and self.expected_version is None:
+            raise ValueError("Edit requires expected_version")
+
+        return self
 
 
-# Output schema for an individual cart item
 class Item(BaseModel):
 
     dish_id: str
@@ -108,17 +106,9 @@ class ToolSpec(NamedTuple):
 
 # Convert MCP cart input into our existing cart model
 def add_item(uid, data):
-
-    return edit_cart(
-        uid,
-        CartEdit(
-            action="add",
-            **data.model_dump()
-        )
-    )
+    return edit_cart(uid, data)
 
 
-# Central registry of MCP tools
 TOOLS = {
     "search_restaurants": ToolSpec(
         "Find open restaurants in your city. Filters can narrow your profile. "
@@ -140,8 +130,9 @@ TOOLS = {
     ),
 
     "add_to_cart": ToolSpec(
-        "Add a dish. Send expected_version from "
-        "view_cart to prevent replay.",
+        "Add a dish by default. Set an absolute quantity with set, "
+        "remove a dish with remove, or swap using replacement_id. "
+        "Send expected_version from view_cart. Required for edits.",
         AddItem,
         Cart,
         add_item

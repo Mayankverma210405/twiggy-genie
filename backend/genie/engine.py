@@ -1,4 +1,5 @@
 import re
+from backend.genie.edits import edit_turn
 
 from backend.genie.intent import parse
 
@@ -28,6 +29,8 @@ class Genie:
 
         # Remember the requested quantity
         self.quantity = 1
+        self.filters = {}
+        self.travel = 0
 
         # Current order preview awaiting approval
         self.pending = None
@@ -122,6 +125,64 @@ class Genie:
 
         # Consume previous conversation state
         quote, self.pending = self.pending, None
+
+        # Pending choices are not a cart or an order approval.
+        if self.options and quote is None:
+
+            msg = " ".join(
+                text.casefold().strip(" .!?").split()
+            )
+
+            # A yes cannot select a restaurant
+            if msg in {"yes", "confirm", "haan", "ha"}:
+                return "Which option number should I add?"
+
+            if msg.startswith(("make it ", "make that ")):
+
+                # Handle accidentally duplicated quantity messages
+                repeated = re.fullmatch(
+                    r"(make (?:it|that) \w+)\s*\1",
+                    msg
+                )
+
+                if repeated:
+                    msg = repeated[1]
+
+                request = parse(
+                    msg,
+                    budget=self.budget,
+                    has_target=True,
+                    has_preview=False
+                )
+
+                # Preserve existing options on unclear input
+                if request.action != "edit_quantity":
+                    return "How many servings do you want? Try 'make it two'."
+
+                self.quantity = request.quantity
+
+                lines = []
+
+                # Recalculate each restaurant's total
+                for i, row in enumerate(self.options, 1):
+
+                    cost = row["dish"]["price"] * self.quantity
+
+                    note = (
+                        " (over budget)"
+                        if cost > self.option_limit
+                        else ""
+                    )
+
+                    lines.append(
+                        f"{i}. {row['restaurant_name']} — ₹{cost}{note}"
+                    )
+
+                return "\n".join([
+                    f"{self.quantity} servings:",
+                    *lines,
+                    "Which option should I add?"
+                ])
 
         options, self.options = self.options, []
 
@@ -239,47 +300,11 @@ class Genie:
             )
 
         # Handle contextual quantity changes
-        if intent.action == "edit_quantity":
+        change = await edit_turn(self, text, intent, quote)
 
-            item = quote["items"][0]
+        if change is not None:
+            return change
 
-            n = intent.quantity
-
-            # Check affordability before changing the cart
-            if n * item["price"] > self.limit:
-
-                return (
-                    f"That exceeds ₹{self.limit}. "
-                    "Would you like a smaller quantity?"
-                )
-
-            # Calculate how many additional servings are needed
-            delta = n - item["quantity"]
-
-            if delta < 0:
-
-                return (
-                    "Please reduce the quantity in your cart, "
-                    "then request checkout."
-                )
-
-            version = quote["cart_version"]
-
-            if delta:
-
-                cart = await self.tool(
-                    "add_to_cart",
-                    dish_id=item["dish_id"],
-                    quantity=delta,
-                    expected_version=version
-                )
-
-                version = cart["version"]
-
-            # Every successful edit requires a new preview
-            return await self.preview(version)
-
-        # Recognize selections such as "1" or "option 2"
         pick = re.fullmatch(
             r"(?:option\s*)?([1-3])",
             text.strip().lower()
@@ -308,6 +333,17 @@ class Genie:
             # Use the previously retrieved dish ID
             dish = options[index]["dish"]
 
+            # Check the updated quantity against the original budget
+            if dish["price"] * self.quantity > self.option_limit:
+
+                self.options = options
+
+                return (
+                    "That exceeds your limit. "
+                    "Choose another option or reduce the quantity."
+                )
+
+
             cart = await self.tool(
                 "add_to_cart",
                 dish_id=dish["id"],
@@ -316,6 +352,8 @@ class Genie:
             )
 
             self.limit = self.option_limit
+            self.filters = self.option_filters
+            self.travel = options[index]["eta_minutes"] - dish["prep_minutes"]
 
             # Always display a preview before ordering
             return await self.preview(
@@ -341,6 +379,7 @@ class Genie:
                 )
 
             self.quantity = intent.quantity
+            self.option_filters = intent.filters.copy()
 
             self.option_limit = (
                 intent.filters["max_price"]
