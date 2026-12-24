@@ -214,6 +214,10 @@ def parse(
 
         filters["allergens"] = sorted(exclusions)
 
+    # "I'm vegetarian" is a dietary statement, not a dish named "I'm".
+    # Normalize only search text, after checking explicit approval commands.
+    s = re.sub(r"\bi['’]m\b", "i am", s).strip(' .!?"“”')
+
     # Identify dietary preferences
     diets = [
         (r"jain", "jain"),
@@ -332,3 +336,37 @@ def parse(
         n,
         filters
     )
+
+
+def is_preference_search(intent):
+    """A specific request can be expressed entirely through filters."""
+    f = intent.filters
+    return (
+        intent.action == "search"
+        and not f.get("dish_name")
+        and not f.get("cuisine")
+        and ("min_spice" in f or "max_spice" in f)
+        and bool(f.get("diet") or f.get("allergens") or "max_eta" in f)
+    )
+
+
+def preference_summary(intent):
+    if not is_preference_search(intent):
+        return ""
+    f = intent.filters
+    labels = {"veg": "Vegetarian", "jain": "Jain", "eggetarian": "Eggetarian"}
+    parts = []
+    if f.get("diet") in labels:
+        parts.append(labels[f["diet"]])
+    if "min_spice" in f:
+        parts.append(f"Spice {f['min_spice']}–5/5")
+    if "max_spice" in f:
+        parts.append(f"Spice up to {f['max_spice']}/5")
+    if "max_price" in f:
+        parts.append(f"Up to ₹{f['max_price'] * intent.quantity} total")
+    if "max_eta" in f:
+        parts.append(f"Estimated within {f['max_eta']} min")
+    if f.get("allergens"):
+        names = ", ".join(a.replace("_", " ") for a in f["allergens"])
+        parts.append("Excluding dishes that list " + names)
+    return " · ".join(parts)

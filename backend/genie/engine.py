@@ -1,7 +1,7 @@
 import re
 from backend.genie.edits import edit_turn
 
-from backend.genie.intent import parse
+from backend.genie.intent import parse, preference_summary
 
 
 # Represents a failed MCP tool operation
@@ -405,13 +405,16 @@ class Genie:
                         **intent.filters
                     )
 
-            self.options = results["matches"][:3]
+            matches = results["matches"]
+            self.options = matches[:3]
+            summary = preference_summary(intent)
             if not self.options:
-
-                return (
-                    "No eligible match. "
-                    "Would you like a different dish?"
-                )
+                if summary:
+                    return (
+                        f"I found no matches for these filters in your city.\n{summary}\n"
+                        "Would you like to change the price or delivery time?"
+                    )
+                return "No eligible match. Would you like a different dish?"
 
             self.quantity = intent.quantity
             self.option_filters = intent.filters.copy()
@@ -436,9 +439,15 @@ class Genie:
                 )
             ]
 
-            return "\n".join(
-                lines + ["Which option should I add?"]
-            )
+            if summary:
+                total = len(matches)
+                noun = "restaurant" if total == 1 else "restaurants"
+                heading = f"I found {total} matching {noun}."
+                if total > len(self.options):
+                    heading += f" Here are the top {len(self.options)}."
+                lines = [heading, summary, *lines]
+
+            return "\n".join(lines + ["Which option should I add?"])
 
         # Avoid inventing named restaurant matches
         if intent.action == "restaurant_lookup":

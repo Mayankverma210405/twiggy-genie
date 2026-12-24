@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from backend.genie.engine import Genie
+from backend.genie.intent import is_preference_search
 
 
 load_dotenv()
@@ -251,6 +252,11 @@ class LanguageGenie(Genie):
         return question
 
     async def refine_search(self, text, intent):
+
+        # All terms were understood locally. A dish name is optional.
+        # The engine still uses the authenticated MCP search and normal preview.
+        if is_preference_search(intent):
+            return intent, ""
 
         from backend.genie.food import Food, PROMPT, merge
 
