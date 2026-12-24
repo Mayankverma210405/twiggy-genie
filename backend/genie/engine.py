@@ -363,19 +363,49 @@ class Genie:
         # Search for food using authenticated MCP tools
         if intent.action == "search":
 
-            intent, message = await self.refine_search(text, intent)
+            # Verify explicit dish and allergen requests first
+            dish = intent.filters.get(
+                "dish_name", ""
+            ).strip().casefold()
 
-            if intent is None:
-                return message
+            results = None
+            direct_match = False
 
-            results = await self.tool(
-                "search_restaurants",
-                **intent.filters
-            )
+            if dish and intent.filters.get("allergens"):
 
-            # Keep the three highest-ranked recommendations
+                results = await self.tool(
+                    "search_restaurants",
+                    **intent.filters
+                )
+
+                # Only trust an exact eligible catalogue match
+                direct_match = any(
+                    row["dish"]["name"].strip().casefold() == dish
+                    for row in results["matches"]
+                )
+
+            # Use AI when the request still needs interpretation
+            if not direct_match:
+
+                previous = intent.filters.copy()
+
+                intent, message = await self.refine_search(
+                    text,
+                    intent
+                )
+
+                if intent is None:
+                    return message
+
+                # Avoid repeating an identical search
+                if results is None or intent.filters != previous:
+
+                    results = await self.tool(
+                        "search_restaurants",
+                        **intent.filters
+                    )
+
             self.options = results["matches"][:3]
-
             if not self.options:
 
                 return (

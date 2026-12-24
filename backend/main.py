@@ -1,3 +1,6 @@
+from pathlib import Path
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from backend.api.cart import router as cart_router
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
@@ -15,9 +18,25 @@ app = FastAPI(
 )
 
 
-# Basic information about our application
+# Serve the Vite build alongside the existing API and MCP gateway.
+WEB_DIR = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+
+if (WEB_DIR / "index.html").is_file():
+    app.mount("/assets", StaticFiles(directory=WEB_DIR / "assets"), name="assets")
+
+    @app.get("/genie.svg", include_in_schema=False)
+    def genie_icon():
+        return FileResponse(WEB_DIR / "genie.svg")
+
+
 @app.get("/")
 def root():
+    if (WEB_DIR / "index.html").is_file():
+        return FileResponse(
+            WEB_DIR / "index.html",
+            headers={"Cache-Control": "no-cache"}
+        )
+
     return {
         "application": "Twiggy Genie",
         "version": "0.1.0",
@@ -78,3 +97,8 @@ app.include_router(placement_router)
 from backend.api.tracking import router as tracking_router
 
 app.include_router(tracking_router)
+
+# Register authenticated conversational ordering
+from backend.api.chat import router as chat_router
+
+app.include_router(chat_router)
