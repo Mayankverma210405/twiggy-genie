@@ -363,6 +363,11 @@ class Genie:
         # Search for food using authenticated MCP tools
         if intent.action == "search":
 
+            intent, message = await self.refine_search(text, intent)
+
+            if intent is None:
+                return message
+
             results = await self.tool(
                 "search_restaurants",
                 **intent.filters
@@ -415,3 +420,6 @@ class Genie:
 
         # Ask one clarification when intent is ambiguous
         return "Which dish or cuisine would you like?"
+
+    async def refine_search(self, text, intent):
+        return intent, ""

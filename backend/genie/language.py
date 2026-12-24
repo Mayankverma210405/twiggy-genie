@@ -62,6 +62,11 @@ Examples:
 "maybe two or three" -> clarify
 """
 
+    return await structured(text, prompt, Choice)
+
+
+async def structured(text, prompt, model):
+
     body = {
         "model": "openai/gpt-oss-20b",
         "reasoning_effort": "low",
@@ -81,9 +86,9 @@ Examples:
         "response_format": {
             "type": "json_schema",
             "json_schema": {
-                "name": "food_choice",
+                "name": model.__name__,
                 "strict": True,
-                "schema": Choice.model_json_schema()
+                "schema": model.model_json_schema()
             }
         }
     }
@@ -106,7 +111,7 @@ Examples:
         content = response.json()["choices"][0]["message"]["content"]
 
         # Independently validate the model's response
-        return Choice.model_validate_json(content)
+        return model.model_validate_json(content)
 
 
 class LanguageGenie(Genie):
@@ -244,3 +249,38 @@ class LanguageGenie(Genie):
 
         # Preserve the conversation when uncertain
         return question
+
+    async def refine_search(self, text, intent):
+
+        from backend.genie.food import Food, PROMPT, merge
+
+        if len(text) > 500:
+            return None, "Could you shorten your request to 500 characters?"
+
+        try:
+
+            plan = await structured(
+                text,
+                PROMPT,
+                Food
+            )
+
+        except (
+            httpx.HTTPError,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError
+        ):
+
+            return (
+                None,
+                "I could not read that request. "
+                "Please retry with your restrictions."
+            )
+
+        return (
+            merge(intent, plan, self.budget),
+            "What dish or cuisine would you like? "
+            "Please include your restrictions."
+        )
