@@ -160,7 +160,29 @@ async def main():
     # Establish a real MCP client connection
     async with connect(response.json()["token"]) as session:
 
-        bot = Genie(session, profile["budget"])
+        ai_mode = "--ai" in sys.argv
+
+        if ai_mode:
+
+            import os
+            from backend.genie.language import LanguageGenie
+
+            if not os.getenv("GROQ_API_KEY"):
+                raise SystemExit("Missing GROQ_API_KEY")
+
+            bot = LanguageGenie(session, profile["budget"])
+
+            print("AI mode enabled for restaurant selection")
+
+            if "--test" in sys.argv:
+
+                from scripts.smoke_language import check_language
+
+                return await check_language(bot)
+
+        else:
+
+            bot = Genie(session, profile["budget"])
 
         if "--test" in sys.argv:
             return await check(bot)
