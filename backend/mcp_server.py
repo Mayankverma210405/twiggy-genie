@@ -34,6 +34,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 import os
+from backend.mcp_catalogue import (
+    SearchInput, SearchResult, MenuInput, search_for_user, menu_for_user
+)
+from backend.schemas.catalogue import Menu
 from backend.schemas.cart import CartEdit
 from backend.services.auth import resolve_token
 from backend.services.cart import view_cart
@@ -99,6 +103,7 @@ class ToolSpec(NamedTuple):
     inputs: type[BaseModel]
     output: type[BaseModel]
     run: Callable
+    needs_profile: bool = False
 
 
 # Convert MCP cart input into our existing cart model
@@ -115,6 +120,17 @@ def add_item(uid, data):
 
 # Central registry of MCP tools
 TOOLS = {
+    "search_restaurants": ToolSpec(
+        "Find open restaurants in your city. Filters can narrow your profile. "
+        "Returns one eligible dish per restaurant with delivery ETA.",
+        SearchInput, SearchResult, search_for_user, needs_profile=True
+    ),
+
+    "get_menu": ToolSpec(
+        "List dishes eligible for your profile and budget per serving. "
+        "Closed restaurants return no dishes.",
+        MenuInput, Menu, menu_for_user, needs_profile=True
+    ),
 
     "view_cart": ToolSpec(
         "Read your cart, version and total in INR.",
@@ -196,7 +212,7 @@ async def tools():
 @server.call_tool()
 async def call(name, arguments):
 
-    uid = server.request_context.request.state.user_id
+    profile = server.request_context.request.state.profile
 
     spec = TOOLS.get(name)
 
@@ -217,7 +233,7 @@ async def call(name, arguments):
         # Execute synchronous database operations safely
         result = await run_in_threadpool(
             spec.run,
-            uid,
+            profile if spec.needs_profile else profile["user_id"],
             data
         )
 
@@ -395,7 +411,7 @@ async def handle_mcp(scope, receive, send):
         )
 
     # Keep identity isolated to this request
-    request.state.user_id = user["user_id"]
+    request.state.profile = user
 
     # Create stateless MCP HTTP transport
     manager = StreamableHTTPSessionManager(
