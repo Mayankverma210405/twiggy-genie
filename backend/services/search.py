@@ -201,17 +201,13 @@ def search_restaurants(f: SearchFilters) -> list[Match]:
             )
         )
 
-    # Rank by highest dish rating, fastest ETA,
-    # lowest price and finally stable dish ID
+    # Apply the requested priority to all dishes before picking a restaurant's
+    # representative. Sorting just the representatives can hide a faster dish.
+    def priority(m):
+        primary = {"price": m.dish.price, "eta": m.eta_minutes, "rating": -m.dish.rating}
+        return (primary[f.sort_by], -m.dish.rating, m.eta_minutes, m.dish.price, m.dish.id)
 
-    matches.sort(
-        key=lambda m: (
-            -m.dish.rating,
-            m.eta_minutes,
-            m.dish.price,
-            m.dish.id
-        )
-    )
+    matches.sort(key=priority)
 
     # Return the highest-ranked dish per restaurant
     best = {}

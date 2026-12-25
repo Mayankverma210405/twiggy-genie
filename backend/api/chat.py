@@ -33,7 +33,7 @@ from backend.genie.preferences import menu_terms, usual_dish
 from backend.services.cart import view_cart
 from backend.services.tracking import order_book
 from backend.genie.language import LanguageGenie
-from backend.genie.state import load, save
+from backend.genie.state import load, recovery_state, save
 
 from backend.mcp_server import DOMAIN, handle_mcp
 
@@ -47,6 +47,8 @@ router = APIRouter(
 # Only persist approved conversation fields
 FIELDS = (
     "question",
+    "unverified",
+    "removable",
     "browse",
     "offset",
     "result_count",
@@ -271,7 +273,7 @@ async def complete(body, user, reserved, emit=None):
             save,
             uid,
             version,
-            {}
+            recovery_state(state)
         )
 
         raise HTTPException(

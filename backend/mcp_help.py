@@ -11,6 +11,7 @@ FIELDS = {
     "max_eta": ("Maximum estimated delivery time in minutes.", 30),
     "min_spice": ("Lowest acceptable spice level out of 5. Use 4 for spicy.", 4),
     "max_spice": ("Highest acceptable spice level out of 5. Use 2 for mild.", 2),
+    "sort_by": ("Rank every eligible dish before choosing one per restaurant. Default rating.", "eta"),
     "min_rating": ("Minimum rating out of 5.", 4.0),
     "lat": ("Delivery latitude in degrees. Only with longitude provided by the customer.", 12.97),
     "lng": ("Delivery longitude in degrees. Only with customer-provided latitude.", 77.59),

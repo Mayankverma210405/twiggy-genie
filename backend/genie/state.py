@@ -5,6 +5,11 @@ from fastapi import HTTPException
 from backend.database.connection import get_connection
 
 
+def recovery_state(state):
+    # A disconnected turn must not restore consent or erase earlier restrictions.
+    return {k: state[k] for k in ("browse", "limit", "unverified") if k in state}
+
+
 # Load or reserve a conversation turn
 def load(uid, expected=None):
 
@@ -55,11 +60,11 @@ def load(uid, expected=None):
                 UPDATE genie_chats
 
                 SET version = %s,
-                    state = '{}',
+                    state = %s::jsonb,
                     busy_until = now() + interval '90 seconds'
 
                 WHERE user_id = %s
-            """, (version, uid))
+            """, (version, json.dumps(recovery_state(json.loads(raw))), uid))
 
         return version, json.loads(raw)
 

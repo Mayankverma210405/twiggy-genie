@@ -25,7 +25,24 @@ def edit_phrase(msg):
 def exclusions(msg):
     msg = re.sub(r"\b(?:moongfali|mungfali|moongphali)\b", "peanut", msg)
     msg = re.sub(r"\bbina " + ALLERGEN + r"(?: ke)?\b", r"without \1", msg)
-    return re.sub(r"\b" + ALLERGEN + r" (?:nahi|nhi)(?: chahiye)?\b", r"no \1", msg)
+    msg = re.sub(r"\b" + ALLERGEN + r" (?:nahi|nhi)(?: chahiye)?\b", r"no \1", msg)
+    msg = re.sub(r"\b(?:groundnuts?)\b", "peanut", msg)
+    msg = re.sub(r"\btree[-_]nuts?\b", "tree nuts", msg)
+    msg = re.sub(r"\b(?:avoid|exclude|allergy to|allergies to|intolerant to)\b", "without", msg)
+    msg = re.sub(r"\b(?:i have (?:an? )?)?" + ALLERGEN + r" (?:allergy|intolerance)\b", r"without \1", msg)
+    msg = re.sub(r"\b(?:i am|i['’]m) allergic to\b", "without", msg)
+    # Expand the list before punctuation is stripped. Every member must be a
+    # separate restriction, including after the first comma or conjunction.
+    join = r"(?:\s*,\s*(?:(?:and|or) )?|\s+(?:and|or|aur|ya)\s+|\s*[/&+]\s*)"
+    group = r"\b(?:no|without|allergic to) " + ALLERGEN + r"\b(?:" + join + ALLERGEN + r"\b)+"
+    return re.sub(group, lambda m: " ".join("without " + a for a in re.findall(
+        r"\b" + ALLERGEN + r"\b", m[0])), msg)
+
+
+def mentioned_allergens(msg):
+    names = re.findall(r"\b(?:no|without|allergic to) " + ALLERGEN + r"\b", msg)
+    names.extend(re.findall(r"\b" + ALLERGEN + r"[ -]free\b", msg))
+    return {a.removesuffix("s").replace(" ", "_") for a in names}
 
 
 def search_phrase(msg):

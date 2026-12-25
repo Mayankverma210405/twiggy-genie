@@ -126,6 +126,7 @@ async def edit_turn(bot, text, intent, quote):
             **args
         )
 
+        bot.removable = None
         bot.limit = bot.budget
         bot.filters = {}
         bot.travel = 0

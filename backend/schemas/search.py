@@ -38,6 +38,8 @@ class SearchFilters(BaseModel):
 
     max_price: int | None = Field(None, ge=0)
 
+    sort_by: Literal["rating", "price", "eta"] = "rating"
+
     min_rating: float = Field(0, ge=0, le=5)
 
     min_spice: int = Field(0, ge=0, le=5)

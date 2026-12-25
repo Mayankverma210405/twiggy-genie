@@ -3,7 +3,7 @@ from time import perf_counter
 from backend.genie.edits import edit_turn
 from backend.genie import menu, selection
 from backend.genie.orders import order_turn
-from backend.genie.phrases import ACK, edit_phrase, exclusions
+from backend.genie.phrases import ACK, edit_phrase, exclusions, mentioned_allergens
 
 from backend.genie.intent import Intent, parse
 from backend.genie.discovery import CLEAR, MORE, Query, clean, constrain, present, query, unsupported_exclusion
@@ -31,6 +31,8 @@ class Genie:
         self.vocabulary = ()
         self.usual = None
         self.cart_size = None
+        self.unverified = False
+        self.removable = None
 
         # Customer's default spending limit
         self.budget = budget
@@ -89,6 +91,7 @@ class Genie:
             expected_version=version
         )
 
+        self.remember_item(quote["items"], version)
         # Recheck the conversational spending limit
         if quote["total"] > min(self.limit, self.browse.get("cap", self.budget)):
 
@@ -111,7 +114,8 @@ class Genie:
                        and (diet != "jain" or d["jain_friendly"])}
             if any(item["dish_id"] not in allowed for item in quote["items"]):
                 return ("Your existing cart conflicts with the new dietary restrictions. "
-                        "I won’t place it. Please remove the conflicting item.")
+                        "I won’t place it. " + ("Say ‘remove it’ to empty the cart." if self.removable
+                                                else "Remove the conflicting item from the cart."))
 
         # Build a readable summary for the customer
         lines = ", ".join(
@@ -131,6 +135,12 @@ class Genie:
         )
 
 
+    def remember_item(self, items, version):
+        # A declined or blocked checkout can still be edited. Retain only
+        # a single versioned removal target, never an old approval token.
+        self.removable = ({"dish_id": items[0]["dish_id"], "expected_version": version}
+                          if len(items) == 1 and "dish_id" in items[0] else None)
+
     async def reply(self, text):
 
         # Reset tool tracing for each user message
@@ -141,7 +151,7 @@ class Genie:
         try:
 
             msg = exclusions(clean(text))
-            if self.pending and msg in {"yes", "confirm", "haan", "ha"} and "?" in text:
+            if self.pending and msg in {"yes", "confirm", "haan", "ha"} and ("?" in text or "？" in text):
                 return "I haven’t placed the order. Please review the total and reply yes or no."
             if self.pending and len(self.pending.get("items", [])) == 1:
                 item = self.pending["items"][0]
@@ -159,14 +169,82 @@ class Genie:
                 return "What would you like to browse? Try ‘show me the menu’."
             if msg in {"aur dikhao", "aur options", "aur batao"}:
                 msg = "show more"
+            question = "?" in text or "？" in text
+            if msg == "withdraw unverified restriction" and self.unverified and not question:
+                self.unverified = False
+                self.pending, self.options = None, []
+                return "Unverified restriction withdrawn. Saved and recognized restrictions still apply. What would you like?"
+            if msg in {"no thanks", "no thank you", "no, thanks", "no, thank you"}:
+                msg = "no"
+            if msg in {"what is in my cart", "what's in my cart", "what’s in my cart",
+                       "how much is it", "what's the total", "what is the total", "show my cart"}:
+                self.suggestions = ["Checkout", "Show menu"]
+                return await self.decide("view cart")
+            if self.pending and msg in {"how long will it take", "what's the eta", "when will it arrive",
+                                       "how long", "how much time", "what is the eta"}:
+                quote, self.pending = self.pending, None
+                self.suggestions = ["Checkout", "View cart"]
+                eta = quote.get("eta_minutes")
+                estimate = f"The city estimate is {eta} minutes." if eta else "I don't have a delivery estimate."
+                return f"{estimate} No order placed. Choose Checkout for a fresh review."
+            # Store exclusions before the model, clarification, or a failed
+            # search can leave a previous suggestion or approval active.
+            avoided = mentioned_allergens(msg)
+            if avoided:
+                self.pending = None
+                self.browse["allergens"] = sorted(avoided.union(self.browse.get("allergens", [])))
+                self.options = []
+            if unsupported_exclusion(msg) or (msg != "nahi" and re.search(r"\b(?:bina|nahi|nhi)\b", msg)):
+                self.unverified = True
+                self.pending, self.options = None, []
+            if msg in {"view cart", "my cart", "show cart"}:
+                return await self.decide("view cart")
+            if msg == "remove it" and not self.pending and self.removable and not question and not self.options:
+                target, self.removable = self.removable, None
+                await self.tool("add_to_cart", action="remove", **target)
+                self.limit, self.filters, self.travel, self.quantity = self.budget, {}, 0, 1
+                return "Removed. Your cart is empty."
+            if self.unverified:
+                return ("I can’t verify that restriction from the menu. I’ve paused recommendations and checkout. "
+                        "I can filter listed peanut, tree nut, dairy, egg, soy, gluten and shellfish. "
+                        "If the restriction was a mistake, type ‘withdraw unverified restriction’.")
+            if msg in {"clear cart", "empty cart", "clear my cart", "empty my cart", "remove everything"}:
+                summary = await self.decide("view cart")
+                if self.removable:
+                    self.suggestions = ["Remove it", "View cart"]
+                    return summary + " To empty this cart, choose ‘Remove it’. Nothing has changed yet."
+                if "empty" in summary:
+                    return summary
+                return summary + " This cart has multiple dishes. I can only remove a single-item cart here."
+            if self.pending and re.fullmatch(r"(?:yes|haan|confirm)[, ]+(?:but|if|after|only if) .+", msg):
+                self.pending = None
+                self.suggestions = ["Checkout", "View cart"]
+                return ("No order placed. Choose Checkout, then request the change separately "
+                        "before approving the updated total.")
+            if self.pending and re.fullmatch(r"(?:(?:can|could) you )?add (?:one|1) more(?: please)?", msg):
+                quote, self.pending = self.pending, None
+                self.suggestions = ["Checkout", "View cart"]
+                if len(quote["items"]) == 1:
+                    item = quote["items"][0]
+                    n = item["quantity"] + 1
+                    total = n * item["price"]
+                    if total > min(self.limit, self.browse.get("cap", self.budget)):
+                        return f"That would cost ₹{total}, over your limit. Your cart is unchanged."
+                    return (f"{n} × {item['name']} would cost ₹{total}. Nothing changed. "
+                            f"Choose Checkout, then say ‘make it {n}’ to update the quantity.")
+                return "Which dish should change? Your cart is unchanged."
+            if re.fullmatch(r"(?:i want |get me |order )?(?:a |an )?[\w ]+ and (?:a |an )?(?:drink|beverage|side|dessert)", msg):
+                self.pending, self.options = None, []
+                return "I can help you choose one dish at a time. Which item should we look for first?"
             edit = edit_phrase(msg)
+            if question and (edit or re.match(r"^(?:remove|swap|replace|make it|make that)\b", msg)
+                             or selection.explicit_pick(selection.normalize(msg))):
+                self.pending = None
+                return "I haven’t changed your cart. Please give a direct instruction if you want to make that change."
             if edit:
                 return await self.decide(edit)
-            if unsupported_exclusion(msg) or (msg != "nahi" and re.search(r"\b(?:bina|nahi|nhi)\b", msg)):
-                self.pending, self.options = None, []
-                return ("I can’t verify that restriction from the menu. I can filter listed "
-                        "peanut, tree nut, dairy, egg, soy, gluten and shellfish allergens. "
-                        "I haven’t changed your cart.")
+            if msg == "no":
+                return await self.decide("no")
             # A short answer can only resolve the immediately preceding question.
             # Neither a spoken guess nor a language-model result can approve a quote.
             if msg in {"yes", "confirm", "haan", "ha"} and not self.pending:
@@ -218,13 +296,21 @@ class Genie:
             if self.options and not self.pending:
                 if re.fullmatch(r"[1-9]|one|two|three", spoken):
                     n = selection.number(spoken)
-                    if previous == "option_number" and not text.rstrip().endswith("?"):
+                    if previous == "option_number" and not question:
                         return await self.select(n)
                     self.suggestions = ([f"Option {n}"] if n <= len(self.options) else []) + [f"Make it {n}"]
                     return f"Did you mean 'option {n}' or 'make it {n}'?" if n <= len(self.options) else (
                         f"I showed {len(self.options)} options. Did you mean {n} servings?")
                 if re.fullmatch(r"(?:which|what)(?: one| option)?(?: is|'s) (?:the )?(?:cheapest|cheaper|fastest|quickest)", spoken):
                     return selection.compare(self, "fastest" if spoken.endswith(("fastest", "quickest")) else "cheapest")
+                ranked = re.fullmatch(r"(?:please )?add (?:the )?(cheapest|fastest|quickest)(?: one| option)?(?: please)?", spoken)
+                if ranked:
+                    metric = "cheapest" if ranked[1] == "cheapest" else "fastest"
+                    scores = [r["dish"]["price"] if metric == "cheapest" else r["eta_minutes"]
+                              for r in self.options]
+                    if question or scores.count(min(scores)) > 1:
+                        return selection.compare(self, metric)
+                    return await self.select(scores.index(min(scores)) + 1)
                 portions = re.fullmatch(selection.PORTIONS, spoken)
                 if portions:
                     return await self.decide(f"make it {selection.number(portions['qty'])}")
@@ -233,7 +319,7 @@ class Genie:
                 return await self.select(pick.index, pick.quantity)
             if pick or selection.MENTION.search(spoken):
                 self.pending = None
-                if not self.options:
+                if not self.options and not avoided:
                     return "I need a current list of choices first. What would you like to browse?"
                 # Never guess when the customer adds a constraint to an existing pick.
                 if re.search(r"\b(?:without|allergic|no|avoid|free|under|below|within|veg|vegetarian|nonveg|jain|eggetarian|gluten|peanuts?|dairy|eggs?|soy|shellfish|nuts?|min(?:ute)?s?)\b|₹", spoken):
@@ -319,6 +405,7 @@ class Genie:
         cart = await self.tool("view_cart")
         if cart["items"]:
             self.question = "cart"
+            self.remember_item(cart["items"], cart["version"])
             self.options = []
             self.suggestions = ["View cart", "Checkout"]
             return "Your cart already contains food. Would you like to review it before changing dishes?"
@@ -462,6 +549,7 @@ class Genie:
                 raise ToolFailure("place_order")
 
             # Remember the completed order
+            self.removable = None
             self.order_id = order["order_id"]
             self.suggestions = ["My orders", "Place another order"]
             self.browse = {k: v for k, v in self.browse.items() if k in {"allergens", "diet"}}
@@ -480,7 +568,7 @@ class Genie:
 
             return (
                 "No order placed. "
-                "Your cart is unchanged."
+                "Your cart is unchanged." + (" Say ‘remove it’ to remove the item." if self.removable else "")
             )
 
         # Handle cart viewing and checkout
@@ -491,6 +579,7 @@ class Genie:
 
             cart = await self.tool("view_cart")
 
+            self.remember_item(cart["items"], cart["version"])
             if not cart["items"]:
 
                 return (

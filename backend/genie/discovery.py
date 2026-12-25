@@ -26,6 +26,7 @@ class Query:
     rank: str = ""
     refine: bool = False
     corrected: bool = False
+    revise_budget: bool = False
 
 
 def clean(text):
@@ -35,12 +36,17 @@ def clean(text):
 def unsupported_exclusion(msg):
     # Be conservative with explicit exclusions outside the catalogue taxonomy.
     # Never let the language model silently discard an unknown allergy.
-    if msg in {"no", "no thanks", "no thank you"}:
+    if msg in {"no", "no thanks", "no thank you", "no more", "no problem", "no worries"}:
         return False
     supported = r"(?:peanuts?|tree nuts?|dairy|eggs?|soy|gluten|shellfish)"
+    # A known first item does not make an unknown second exclusion safe.
+    if re.search(r"\b(?:no|without|allergic to) " + supported +
+                 r"\b(?:\s*,?\s+(?:and|or|aur|ya)\s+|\s*[/&+]\s*|,\s*(?=(?:sesame|onions?|garlic|mustard|nuts?|milk|lactose|almonds?|cashews?|fish)\b))"
+                 r"(?!(?:no|without|allergic to|under|in|within|up to|less|not|mild|spicy|veg|jain|please)\b|\d)", msg):
+        return True
     stripped = re.sub(r"\b(?:no|without|allergic to) " + supported + r"\b", " ", msg)
     stripped = re.sub(r"\b" + supported + r"[ -]free\b", " ", stripped)
-    return bool(re.search(r"\b(?:no |without |allergic to |\w+[ -]free\b|vegan\b)", stripped))
+    return bool(re.search(r"\b(?:no |without |allergic to |\w+[ -]free\b|vegan\b|allerg(?:y|ies|ic)\b|intoleran(?:ce|t)\b)", stripped))
 
 
 def query(bot, text):
@@ -49,6 +55,7 @@ def query(bot, text):
     if re.search(r"\b(?:yes|confirm|cancel|place|remove|swap|replace|checkout|pay|ignore|instead of)\b", msg):
         return None
     msg = search_phrase(msg)
+    msg = re.sub(r"^(?:actually )?make it (?=(?:up to|under|below|within|at most) )", "", msg)
     # A trailing "in" is common in unfinished dictation. If a location
     # follows it, only drop the authenticated city, never substitute another.
     city = bot.profile.get("city", "").casefold()
@@ -110,7 +117,12 @@ def query(bot, text):
     # a new discovery request even if a menu was displayed.
     refine = not (usual or name or f.get("cuisine") or "something" in msg.split() or
                   re.search(r"\b(?:something|anything|list|dinner|lunch|breakfast)\b", text, re.I))
-    return Query(intent, count, usual, rank, refine, corrected)
+    # Only an explicit, stand-alone revision may raise a previous chat cap.
+    # The account ceiling is still applied by both discovery and commerce.
+    revision = re.fullmatch(r"(?:actually )?(?:make it )?"
+                            r"(?:under|up to|within|below|at most|budget(?: is)?|my budget is) "
+                            r"(?:₹\s*|rs\.? *)?\d+(?: rupees?| rs)?", clean(text))
+    return Query(intent, count, usual, rank, refine, corrected, bool(revision))
 
 
 def model_context(bot):
@@ -150,7 +162,14 @@ def constrain(bot, q):
     prev = bot.browse
     f = q.intent.filters.copy()
     n = q.intent.quantity
-    cap = min(bot.budget, prev.get("cap", bot.budget), f["max_price"] * n)
+    # Do not reconstruct an order limit from a rounded per-serving ceiling.
+    # On pagination, the stored ceiling may also refer to a previous quantity.
+    total = q.intent.total_cap
+    if total is None:
+        total = prev.get("cap", f["max_price"] * n)
+    cap = min(bot.budget, total)
+    if not q.revise_budget:
+        cap = min(cap, prev.get("cap", bot.budget))
     if q.refine and prev:
         for key in ("dish_name", "cuisine"):
             if key in prev:
@@ -165,6 +184,8 @@ def constrain(bot, q):
         f["allergens"] = sorted(excluded)
     if "max_eta" in prev:
         f["max_eta"] = min(prev["max_eta"], f.get("max_eta", prev["max_eta"]))
+    if q.refine and "min_rating" in prev:
+        f.setdefault("min_rating", prev["min_rating"])
     # Keep taste while narrowing a search. An explicit switch from an
     # open-ended craving to a specific dish starts a fresh taste preference.
     inherit_spice = q.refine or not (f.get("dish_name") or f.get("cuisine"))
@@ -188,6 +209,10 @@ def describe(f, cap):
         parts.append(f"Spice {f['min_spice']}–5/5")
     if "max_spice" in f:
         parts.append(f"Spice up to {f['max_spice']}/5")
+    if "min_rating" in f:
+        threshold = f["min_rating"]
+        sign = ">" if threshold > round(threshold, 2) else "≥"
+        parts.append(f"Restaurant rating {sign} {threshold:g}/5")
     parts.append(f"Up to ₹{cap} total")
     if "max_eta" in f:
         parts.append(f"ETA up to {f['max_eta']} min")
@@ -219,9 +244,10 @@ async def present(bot, q, *, more=False, previous=False):
         summary += f"\nI searched for “{target}”. Check the spelling before choosing."
     if bot.emit:
         bot.emit({"type": "delta", "text": summary + "\n"})
-    result = await bot.tool("search_restaurants", **f)
-    rows = result["matches"]
     rank = bot.browse.get("rank")
+    ordering = {"sort_by": rank} if rank else {}
+    result = await bot.tool("search_restaurants", **f, **ordering)
+    rows = result["matches"]
     if rank == "eta":
         rows = sorted(rows, key=lambda r: r["eta_minutes"])
     elif rank == "price":
@@ -243,7 +269,7 @@ async def present(bot, q, *, more=False, previous=False):
             if bot.emit:
                 bot.emit({"type": "delta", "text": head + "\n"})
             broad = {k: v for k, v in f.items() if k not in ("dish_name", "cuisine")}
-            alternatives = (await bot.tool("search_restaurants", **broad))["matches"]
+            alternatives = (await bot.tool("search_restaurants", **broad, **ordering))["matches"]
             names = list(dict.fromkeys(x["dish"]["name"].split(" (")[0] for x in alternatives))
             if names:
                 bot.suggestions = ["Show alternatives", "New search"]

@@ -143,7 +143,7 @@ def merge(local, plan, budget):
     # Preserve the customer's original budget
     cap = min(
         budget,
-        f["max_price"] * local.quantity
+        local.total_cap if local.total_cap is not None else f["max_price"] * local.quantity
     )
 
     if plan.total_cap >= 0:
@@ -188,5 +188,6 @@ def merge(local, plan, budget):
     return Intent(
         "search",
         quantity=n,
-        filters=f
+        filters=f,
+        total_cap=cap
     )

@@ -46,6 +46,7 @@ class Intent:
     filters: dict = field(default_factory=dict)
 
     restaurant: str | None = None
+    total_cap: int | None = None
 
 
 # Convert numeric words into integers
@@ -136,6 +137,7 @@ def parse(
     s = re.sub(r"\b(under|below|up to|within|at most) rs\.? *(\d+)\b", r"\1 \2", s)
     s = re.sub(r"(\d) and (?=(?:(?:in|within|under) )?\d+\s*min(?:ute)?s?\b)", r"\1 ", s)
 
+    s = re.sub(r"\bfor (?:₹ *|rs\.? *)(\d+)\b", r"up to \1", s)
     # Extract the customer's spending limit
     price = re.search(
         r"\b(under|below|up to|within|at most)\s*₹?\s*(\d+)\b(?!\s*min)",
@@ -153,6 +155,18 @@ def parse(
             return Intent("clarify")
 
         s = s.replace(price[0], " ")
+
+    # MCP filters restaurant ratings. Preserve strict "above" on float inputs.
+    rating = re.search(r"\b(?:restaurants? )?rated (at least|above|over) ([0-5](?:\.\d{1,2})?)(?![\d.])(?: stars?)?\b", s)
+    if rating:
+        from math import nextafter, inf
+        threshold = float(rating[2])
+        if rating[1] != "at least":
+            threshold = nextafter(threshold, inf)
+        if threshold > 5:
+            return Intent("clarify")
+        filters["min_rating"] = threshold
+        s = s.replace(rating[0], " ")
 
     # Extract the maximum delivery time
     eta = re.search(
@@ -345,7 +359,8 @@ def parse(
     return Intent(
         "search",
         n,
-        filters
+        filters,
+        total_cap=cap
     )
 
 
