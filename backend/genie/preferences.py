@@ -10,8 +10,8 @@ def menu_terms():
     # Public catalogue vocabulary only. Prices, availability and eligibility are
     # always checked live via MCP. A process restart refreshes this small index.
     with get_connection() as conn:
-        rows = conn.execute("SELECT DISTINCT lower(split_part(name, ' (', 1)) FROM dishes")
-        return frozenset(row[0] for row in rows)
+        rows = conn.execute("SELECT DISTINCT lower(name) FROM dishes")
+        return frozenset(term for (name,) in rows for term in (name, name.partition(" (")[0]))
 
 
 @retry_disconnect(read_only=True)

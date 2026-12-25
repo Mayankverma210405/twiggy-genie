@@ -101,6 +101,7 @@ async def main():
         preview = await turn(a, 2, "option 1")
 
         assert preview["awaiting_confirmation"]
+        assert not preview["awaiting_second_approval"]
         assert preview["review"]["eta_minutes"] == 17
         assert "confirmation_id" not in str(preview["review"])
 
@@ -144,6 +145,7 @@ async def main():
         )
 
         assert second["awaiting_confirmation"]
+        assert second["awaiting_second_approval"]
         assert not second["last_order_id"]
 
         assert second["version"] == 4
@@ -153,8 +155,14 @@ async def main():
 
         print("PASS: Duplicate approval rejected")
 
+        # The final approval still applies after a read-only interruption and refresh.
+        reminder = await turn(a, 4, "okiee")
+        assert not reminder["tools"] and reminder["awaiting_second_approval"]
+        assert (await api.get("/api/chat", headers=a)).json() == reminder
+
         # Deliberate second confirmation
-        result = await turn(a, 4, "yes")
+        result = await turn(a, 5, "yes")
+        assert not result["awaiting_second_approval"]
 
         oid = result["last_order_id"]
 
@@ -164,9 +172,9 @@ async def main():
         print("PASS: High-value order placed")
 
         # Replay the old approval
-        assert (await send(a, 4, "yes")).status_code == 409
+        assert (await send(a, 5, "yes")).status_code == 409
 
-        assert not (await turn(a, 5, "yes"))["tools"]
+        assert not (await turn(a, 6, "yes"))["tools"]
 
         print("PASS: Order replay protection")
 

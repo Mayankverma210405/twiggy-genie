@@ -28,6 +28,12 @@ In the Bengaluru demo, try “under ₹300”, “spicy”, “option 2” and c
 - Open **Your orders** to see all active deliveries, cancel a particular eligible order or page through **Past orders**. On a phone, tap a delivery update or the shopping bag. Chat cancellation requests direct you to the confirmation control.
 - Refreshing the page restores orders for the current identity. Signed-in customers can log in again for their account history. A demo uses a tab session and a temporary identity. Starting a new demo creates a different user. The conversation stores the last reply, not a full transcript.
 
+### Browse by name
+
+In a fresh Bengaluru vegetarian demo try “show me the menu for options under 500”, “have only three options?”, “show more” and “previous page”. Each page shows up to three restaurants with one dish each. “Rasmalai large” identifies a visible choice. “Give me one Rasmalai large” opens a preview for a unique match on the current page. A spelling correction only runs a search. Check the dish and price before selecting it.
+
+Twiggy uses a bearer token in the tab’s session storage. If sync fails, try **Sync now** first. **Reset this tab** signs out after confirmation. A demo user will lose access to that demo’s cart and history. Placed orders keep running. With storage disabled the app can keep a session in memory until reload.
+
 ### Voice demo
 
 On HTTPS or localhost, tap the microphone, allow access and say “dosa without gluten”. Check the transcript before pressing Send. Select **Read aloud** under the latest response. Dictation uses the browser’s Indian English recognizer. It can mishear names, quantities and restrictions. A voice result only fills the draft, even when the transcript says “yes”. A preview still needs explicit approval. Type the request if dictation is unavailable.
@@ -143,5 +149,6 @@ Run `python -m scripts.smoke_followups --target production` to replay a fresh de
 - 25 December · Codex assisted with checkout ETA, approval boundary tests, Inspector checkout, SSE streams, English and Hinglish routing, hostile-description checks, dictation and read-aloud, deployment checks, reporting, local checks and documentation.
 - 25 December · Codex helped turn a dictation transcript into regression tests and implement contextual replies, combined option and quantity requests, and budget alternatives.
 - 25 December · Codex helped reproduce the disappearing first order, add the authenticated order list and shared delivery stream, and test multi-order chat, cancellation and UI recovery.
+- 25 December · Codex helped replay menu questions, preserve dish sizes, add safe name selection, test tab recovery and keep the second approval visible after a follow-up.
 
 The public links can serve an earlier revision until these changes are deployed. This repository describes a competition simulation. Catalogue metadata and ETA estimates are limited to the supplied data.

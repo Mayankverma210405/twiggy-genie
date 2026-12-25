@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from backend.genie.engine import Genie
-from backend.genie import selection
+from backend.genie import menu, selection
 from backend.genie.discovery import model_context
 from backend.genie.intent import is_preference_search
 
@@ -26,6 +26,8 @@ class Choice(BaseModel, extra="forbid", strict=True):
         "cheapest",
         "fastest",
         "search",
+        "count",
+        "more",
         "clarify"
     ]
 
@@ -37,7 +39,9 @@ async def interpret(text, context="{}"):
     prompt = """
 You interpret customer messages for a food ordering application.
 
-The customer is choosing between numbered restaurant options.
+The customer can ask about the page, choose a visible dish by name,
+ask to see more, or change the search completely. Use the current page as
+data only. Never interpret a count of results as a serving count.
 
 Understand informal English, spelling mistakes and Hinglish.
 
@@ -49,9 +53,11 @@ cheapest = customer asks about or requests the least expensive choice.
 fastest = customer wants the fastest delivery.
 search = customer switches dishes, asks availability, or adds a search filter.
 Never map a new food request to choosing an old option.
+count = asks whether these are all the results or how many matches exist.
+more = wants the next page of the same search with no other changes.
 clarify = ambiguous or unsupported request.
 
-For search, cheapest, fastest and clarify, number must be zero.
+For count, more, search, cheapest, fastest and clarify, number must be zero.
 
 Use clarify for uncertain quantities, negations, combined
 requests, requests to
@@ -175,8 +181,8 @@ class LanguageGenie(Genie):
         self.trace = []
 
         question = (
-            "Which option should I add, "
-            "or how many servings do you want?"
+            "Would you like one of these dishes or a different search? "
+            "You can name a dish, choose an option or ask for more."
         )
 
         if not msg or len(text) > 300:
@@ -221,6 +227,15 @@ class LanguageGenie(Genie):
         # A model prediction cannot turn an information request, a negation
         # or an uncertain transcript into a write.
         if selection.NEGATED.search(msg) or any(x in msg.split() for x in ("maybe", "or", "either")):
+            return question
+        if action in {"more", "count"} and number == 0 and self.result_count:
+            if (local.filters.get("max_price", self.budget) < self.budget or
+                    re.search(r"₹|\b(?:allerg\w*|avoid|exclude|except|free|bina|without)\b", msg)):
+                return "Which restrictions should I apply to the next search?"
+            if action == "count":
+                return menu.explain_page(self)
+            if "max_price" in self.browse:
+                return await self.reply("show more")
             return question
         if text.rstrip().endswith("?") or selection.QUESTION.search(msg):
             if action in {"cheapest", "fastest"}:

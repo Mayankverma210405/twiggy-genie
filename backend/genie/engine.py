@@ -1,7 +1,7 @@
 import re
 from time import perf_counter
 from backend.genie.edits import edit_turn
-from backend.genie import selection
+from backend.genie import menu, selection
 from backend.genie.orders import order_turn
 from backend.genie.phrases import ACK, edit_phrase, exclusions
 
@@ -26,6 +26,7 @@ class Genie:
         self.suggestions = []
         self.browse = {}
         self.offset = 0
+        self.result_count = 0
         self.profile = {}
         self.vocabulary = ()
         self.usual = None
@@ -142,6 +143,11 @@ class Genie:
             msg = exclusions(clean(text))
             if self.pending and msg in {"yes", "confirm", "haan", "ha"} and "?" in text:
                 return "I haven’t placed the order. Please review the total and reply yes or no."
+            if self.pending and len(self.pending.get("items", [])) == 1:
+                item = self.pending["items"][0]
+                if item.get("name") and menu.plain(msg) == menu.plain(item["name"]):
+                    return (f"Your preview already includes {item['quantity']} × {item['name']}. "
+                            f"The total is ₹{self.pending['total']}. Place it? Reply yes or no.")
             answer = await order_turn(self, msg, previous)
             if answer is not None:
                 return answer
@@ -181,17 +187,35 @@ class Genie:
                 self.browse = {k: v for k, v in self.browse.items() if k in ("allergens", "diet")}
                 self.quantity, self.offset = 1, 0
                 return "Search cleared. Your cart and dietary restrictions are unchanged. What would you like?"
-            if msg in MORE and self.browse.get("max_price") is not None:
+            if re.fullmatch(r"(?:(?:hi|hey|hello|genie)[, ]+)?(?:i (?:want|need|would like)(?: to)?|i'd like to)(?: order)?", msg):
+                self.pending, self.options = None, []
+                return self.ask_taste()
+            if msg in {"next page", "show me more", "show more options", "show me more options",
+                       "more please", "show the next three", "next three", "next 3", "what else do you have"}:
+                msg = "show more"
+            backwards = msg in {"previous", "previous page", "go back", "previous options", "last page back"}
+            if self.options and not self.pending:
+                if msg in {"option", "choice", "which options", "repeat options", "options", "action number",
+                           "option number", "show options", "repeat the list"}:
+                    return selection.ask_option(self)
+                if self.result_count and msg not in MORE and menu.COUNT.fullmatch(msg):
+                    return menu.explain_page(self)
+                if backwards and self.offset == 0:
+                    return "This is the first page. " + menu.explain_page(self)
+                if msg in MORE and self.result_count and self.offset + len(self.options) >= self.result_count:
+                    return menu.explain_page(self)
+                named = await menu.named_choice(self, msg, text)
+                if named is not None:
+                    return named
+            if (msg in MORE or (backwards and self.options)) and self.browse.get("max_price") is not None:
                 filters = {k: v for k, v in self.browse.items() if k not in ("cap", "rank")}
                 if not self.options:
                     filters.pop("dish_name", None)
                     filters.pop("cuisine", None)
                 request = Query(Intent("search", self.quantity, filters), rank=self.browse.get("rank", ""))
-                return await present(self, request, more=bool(self.options))
+                return await present(self, request, more=bool(self.options) and not backwards, previous=backwards)
             spoken = selection.normalize(msg)
             if self.options and not self.pending:
-                if spoken in {"option", "choice", "which options", "repeat options", "options"}:
-                    return selection.ask_option(self)
                 if re.fullmatch(r"[1-9]|one|two|three", spoken):
                     n = selection.number(spoken)
                     if previous == "option_number" and not text.rstrip().endswith("?"):
@@ -281,7 +305,8 @@ class Genie:
         # request before changing the active quantity or reaching the cart.
         self.pending = None
         if not self.options:
-            return "I need a current list of choices first. What would you like to browse?"
+            self.suggestions = ["Show menu", "View cart"]
+            return "There’s no current list to choose from. Would you like to see the menu?"
         if not 1 <= number <= len(self.options):
             return f"I only showed {len(self.options)} options. " + selection.ask_option(self)
         n = self.quantity if quantity is None else quantity

@@ -49,6 +49,7 @@ FIELDS = (
     "question",
     "browse",
     "offset",
+    "result_count",
     "options",
     "quantity",
     "option_limit",
@@ -107,6 +108,7 @@ class Reply(BaseModel):
     suggestions: list[str] = Field(default_factory=list, max_length=3)
 
     awaiting_confirmation: bool
+    awaiting_second_approval: bool = False
     review: Review | None = None
 
     last_order_id: str | None
@@ -127,6 +129,7 @@ def public(version, state):
         tools=state.get("tools", []),
         suggestions=state.get("suggestions", []),
         awaiting_confirmation=bool(state.get("pending")),
+        awaiting_second_approval=bool((state.get("pending") or {}).get("second_confirmation_id")),
         review=Review.model_validate(state["pending"]) if state.get("pending") else None,
         last_order_id=state.get("order_id")
     )

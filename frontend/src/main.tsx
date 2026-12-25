@@ -82,12 +82,29 @@ function Trace({ steps }: { steps: ToolStep[] }) {
 
 type Session = { token: string; name: string; isGuest: boolean }
 const key = 'twiggy-session'
+function remember(next: Session | null) {
+  try {
+    if (next) sessionStorage.setItem(key, JSON.stringify(next))
+    else sessionStorage.removeItem(key)
+    return true
+  } catch {
+    // A browser can disable storage even when network requests work.
+    try { sessionStorage.removeItem(key) } catch { /* unavailable */ }
+    return false
+  }
+}
+
 function restore(): Session | null {
   try {
-    return JSON.parse(sessionStorage.getItem(key) || 'null')
-  } catch {
-    return null
-  }
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null')
+    if (!saved) return null
+    if (typeof saved.token === 'string' && /^[A-Za-z0-9_-]{20,200}$/.test(saved.token)
+        && typeof saved.name === 'string' && typeof saved.isGuest === 'boolean') {
+      return { token: saved.token, name: saved.name, isGuest: saved.isGuest }
+    }
+  } catch { /* Invalid JSON or unavailable storage. */ }
+  remember(null)
+  return null
 }
 
 function OrderReview({ quote, second }: { quote: NonNullable<Chat['review']>; second: boolean }) {
@@ -134,6 +151,7 @@ function App() {
   const [drawer, setDrawer] = useState(false)
   const [busy, setBusy] = useState(Boolean(session))
   const [problem, setProblem] = useState('')
+  const [sessionNote, setSessionNote] = useState('')
   const [input, setInput] = useState('')
   const voice = useVoice(setInput)
   const [showTrace, setShowTrace] = useState(false)
@@ -154,9 +172,13 @@ function App() {
     requestAnimationFrame(() => document.getElementById('orders')?.scrollIntoView({block:'nearest'}))
   }
 
+  function storeSession(next: Session | null) {
+    setSession(next)
+    setSessionNote(remember(next) ? '' : 'Storage is unavailable. This session only lasts until you reload.')
+  }
   function identity(next: Session | null) {
     voice.stop()
-    setSession(next)
+    storeSession(next)
     setMode(null)
     setDrawer(false)
     setInput('')
@@ -165,20 +187,19 @@ function App() {
     setEntries([])
     setCart(defaultCart)
     setProblem('')
-    if (next) sessionStorage.setItem(key, JSON.stringify(next))
-    else sessionStorage.removeItem(key)
   }
-  function fail(e: unknown) {
+  function fail(e: unknown, guest = isDemo) {
     if (e instanceof RequestError && e.status === 401) {
       identity(null)
-      setMode('login')
+      setSessionNote(guest ? 'Your demo expired. Send a new message to start a fresh demo.' : 'Your session expired. Log in to see your orders.')
+      if (!guest) setMode('login')
     } else if (e instanceof RequestError && e.status === 409) {
       setProblem('This chat has changed or is still busy. Sync the latest reply before continuing.')
     } else {
       setProblem('Could not verify the last action. Sync your chat and cart before sending again.')
     }
   }
-  async function sync(auth = token) {
+  async function sync(auth = token, guest = isDemo) {
     voice.stop()
     if (!auth) {
       setProblem('')
@@ -188,9 +209,9 @@ function App() {
     setBusy(true)
     try {
       const [person, chat, basket] = await Promise.all([
-        api<Profile>('me', auth),
-        api<Chat>('chat', auth),
-        api<Cart>('cart', auth),
+        api<Profile>('me', auth, undefined, 15000),
+        api<Chat>('chat', auth, undefined, 15000),
+        api<Cart>('cart', auth, undefined, 15000),
       ])
       setProfile(person)
       setTurn(chat)
@@ -199,7 +220,7 @@ function App() {
       setEntries(chat.version ? [{ answer: chat }] : [])
       setProblem('')
     } catch (e) {
-      fail(e)
+      fail(e, guest)
     } finally {
       setBusy(false)
     }
@@ -233,8 +254,7 @@ function App() {
         const created = await api<{ token: string }>('eval/token', '', demo)
         const guest = { name: 'Demo', token: created.token, isGuest: true }
         auth = guest.token
-        setSession(guest)
-        sessionStorage.setItem(key, JSON.stringify(guest))
+        storeSession(guest)
       }
       const { chat: next, steps: trace } = await chatTurn(
         auth,
@@ -266,7 +286,7 @@ function App() {
   }, [mode, drawer])
 
   const openProfile = () => setMode('demo')
-  const second = pending && turn?.tools.includes('place_order')
+  const second = pending && turn?.awaiting_second_approval
   return (
     <>
       <header>
@@ -322,6 +342,7 @@ function App() {
             </button>
           </div>
           <div className="conversation" ref={scroll} role="log" aria-live="polite">
+            {sessionNote && <div role="status" className="session-note">{sessionNote}</div>}
             {!entries.length && !busy && (
               <div className="welcome">
                 <Genie />
@@ -450,6 +471,12 @@ function App() {
                 <button disabled={busy} onClick={() => sync()}>
                   Sync now
                 </button>
+                {session && <button className="clear-tab" disabled={busy} onClick={() => {
+                  const warning = isDemo
+                    ? 'Leave this demo? You will lose access to its cart and history. Placed orders will continue.'
+                    : 'Sign out of this tab? You can log in again to recover your orders.'
+                  if (window.confirm(warning)) identity(null)
+                }}>Reset this tab</button>}
               </div>
             )}
           </div>
@@ -659,7 +686,7 @@ function App() {
           close={() => setMode(null)}
           onAuth={(auth, name) => {
             identity({ token: auth, name, isGuest: !name })
-            void sync(auth)
+            void sync(auth, !name)
           }}
         />
       )}

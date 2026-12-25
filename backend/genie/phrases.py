@@ -33,6 +33,9 @@ def search_phrase(msg):
     msg = msg.replace("’", "'")
     msg = re.sub("^" + ACK + r"[, ]+", "", msg)
     msg = re.sub(r"^(?:bhai[, ]+)?(?:mujhe |mere liye )?", "", msg)
+    msg = re.sub(r"^(?:(?:fine|ok|okay|sure|also|hello|hi|hey|alright|please)[, ]+)+", "", msg)
+    msg = re.sub(r"^(?:i )?(?:also )?want to (?:see|browse|look at|check out|view|order) ", "", msg)
+    msg = re.sub(r"^want ", "", msg)
     # Polite framing is disposable only on the read-only search route.
     msg = re.sub(r"^(?:(?:please|hey|genie|well|um|uh|actually)[, ]+)+", "", msg)
     msg = re.sub(r"^(?:i(?:'d| would)? (?:really )?(?:like|love)|i'm (?:craving|looking for|in the mood for)"
@@ -43,6 +46,15 @@ def search_phrase(msg):
                  r"(?:available|on offer)(?: in)?$", "show menu", msg)
     msg = re.sub(r"^what (?:dishes|meals|food|options) (?:can|could) (?:we|i) (?:get|order|try|have)$",
                  "show menu", msg)
+    # Normalize the browse instruction, leaving every price, time and
+    # dietary modifier for the same constraint parser used on named dishes.
+    menu = re.fullmatch(
+        r"(?:(?:show|list|display|see|browse|view|find)(?: me)? )?(?:the |your |all |our )?"
+        r"(?:me+nu|menu|list|options|choices|dishes|items)"
+        r"(?: (?:of|for|with) (?:food |the )?(?:options|choices|items|dishes))?"
+        r"(?: (?:for )?(.+))?", msg)
+    if menu:
+        msg = "show menu" if not menu[1] or menu[1] in {"please", "dikhao"} else "something " + menu[1]
     msg = re.sub(r"\blight (?:meal|food|snack)\b", "light", msg)
     msg = re.sub(r"^(?:what's|what is) (?:available|on (?:the )?menu)(?: in)?$", "show menu", msg)
     msg = re.sub(r"\b(?:something|anything) (?:a little |really |very )?(?:with (?:a bit of )?spice|hot and spicy)\b",

@@ -55,7 +55,7 @@ for port in 8000 8001; do
   if [[ "$ready" != 1 ]]; then echo "Failed to start port $port" >&2; exit 1; fi
 done
 python -m unittest discover -s tests -v
-for name in smoke_mcp smoke_mcp_catalogue smoke_mcp_orders smoke_genie smoke_chat smoke_followups smoke_history smoke_untrusted smoke_stream; do
+for name in smoke_mcp smoke_mcp_catalogue smoke_mcp_orders smoke_genie smoke_chat smoke_followups smoke_menu smoke_history smoke_untrusted smoke_stream; do
   python -m "scripts.$name"
 done
 python -m scripts.chat_genie --test

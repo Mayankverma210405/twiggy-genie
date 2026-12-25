@@ -3,6 +3,7 @@ import json
 import re
 from dataclasses import dataclass
 
+from backend.genie import menu
 from backend.genie.intent import parse, Intent
 from backend.genie.phrases import search_phrase, BROWSE
 
@@ -24,6 +25,7 @@ class Query:
     usual: bool = False
     rank: str = ""
     refine: bool = False
+    corrected: bool = False
 
 
 def clean(text):
@@ -81,7 +83,11 @@ def query(bot, text):
         return None
     f = intent.filters
     name = f.get("dish_name", "")
+    corrected = False
     if name:
+        actual, corrected = menu.resolve(name, bot.vocabulary)
+        if actual:
+            name = f["dish_name"] = actual
         # Keep parsed constraints. Discard a stray vocative only for an
         # explicit read-only request ending in an actual catalogue dish.
         noise = re.fullmatch(r"([a-z]{3,20}) give me (.+)", name)
@@ -104,7 +110,7 @@ def query(bot, text):
     # a new discovery request even if a menu was displayed.
     refine = not (usual or name or f.get("cuisine") or "something" in msg.split() or
                   re.search(r"\b(?:something|anything|list|dinner|lunch|breakfast)\b", text, re.I))
-    return Query(intent, count, usual, rank, refine)
+    return Query(intent, count, usual, rank, refine, corrected)
 
 
 def model_context(bot):
@@ -117,7 +123,8 @@ def model_context(bot):
     for row in bot.options[:3]:
         dish = row["dish"]
         base = dish["name"].split(" (")[0].casefold()
-        details.append({"dish": base if base in bot.vocabulary else None,
+        full = dish["name"].casefold()
+        details.append({"dish": full if full in bot.vocabulary else base if base in bot.vocabulary else None,
                         "price": dish["price"], "eta": row["eta_minutes"]})
     return json.dumps({
         "city": city, "diet": active.get("diet", bot.profile.get("diet")),
@@ -125,6 +132,7 @@ def model_context(bot):
         "budget": active.get("cap", bot.budget), "quantity": bot.quantity,
         "max_eta": active.get("max_eta"), "min_spice": active.get("min_spice"),
         "max_spice": active.get("max_spice"), "options_shown": len(bot.options), "options": details,
+        "matching_restaurants": bot.result_count if bot.options else 0,
         "cart_items": bot.cart_size, "awaiting_review": bool(bot.pending)
     }, ensure_ascii=True)
 
@@ -189,11 +197,11 @@ def describe(f, cap):
     return " · ".join(parts)
 
 
-async def present(bot, q, *, more=False):
+async def present(bot, q, *, more=False, previous=False):
     # A new search revokes any pending chat approval. Never change the cart.
     bot.pending = None
     bot.options = []
-    if not more:
+    if not more and not previous:
         bot.offset = 0
     f = constrain(bot, q)
     city = bot.profile.get("city") or "your city"
@@ -207,6 +215,8 @@ async def present(bot, q, *, more=False):
     if len(target) > 60 or not re.fullmatch(r"[\w &()'-]+", target):
         target = "that request"
     summary = describe(f, bot.option_limit)
+    if q.corrected:
+        summary += f"\nI searched for “{target}”. Check the spelling before choosing."
     if bot.emit:
         bot.emit({"type": "delta", "text": summary + "\n"})
     result = await bot.tool("search_restaurants", **f)
@@ -217,8 +227,9 @@ async def present(bot, q, *, more=False):
     elif rank == "price":
         rows = sorted(rows, key=lambda r: r["dish"]["price"])
     total = len(rows)
-    offset = bot.offset + 3 if more else 0
-    if offset >= total and more:
+    bot.result_count = total
+    offset = bot.offset + 3 if more else max(0, bot.offset - 3) if previous else 0
+    if offset >= total:
         offset = 0
     bot.offset = offset
     bot.options = [option(row) for row in rows[offset:offset + 3]]
@@ -251,10 +262,11 @@ async def present(bot, q, *, more=False):
         heading += " Lowest prices first."
     if total > 3:
         heading += f" Showing {offset + 1}–{offset + len(bot.options)} of {total}."
+    bot.suggestions = menu.page_buttons(bot)
     lines = [summary, heading]
     for i, row in enumerate(bot.options, 1):
         d = row["dish"]
         lines.append(f"{i}. {bot.quantity} × {d['name']} from {row['restaurant_name']} "
                      f"— ₹{bot.quantity * d['price']}, {row['eta_minutes']} min")
-    lines.append("Which option should I add?" + (" Or ask for more." if total > offset + 3 else ""))
+    lines.append("Which option should I add? Choose by name or number." + (" Or ask for more." if total > offset + 3 else ""))
     return "\n".join(lines)

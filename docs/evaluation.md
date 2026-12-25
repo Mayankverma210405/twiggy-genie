@@ -41,7 +41,7 @@ Start the seeded local API with Groq disabled on port 8001 as shown in the [READ
 python -m scripts.eval_dialogue --report "/tmp/twiggy-eval-$(date +%s).json"
 ```
 
-The report uses fresh timings. Use `bash scripts/check_release.sh` with both test ports free for the full local checks. A subsequent local run passed 78 unittest cases plus separate chat, MCP and order smoke checks. The added follow-up checks run separately from the scored dataset. A Chromium run checked refresh during review, quantity edits, the 31-minute city estimate, approval, cancellation and account sign-in.
+The report uses fresh timings. Use `bash scripts/check_release.sh` with both test ports free for the full local checks. A subsequent local run passed 83 unittest cases plus separate chat, MCP and order smoke checks. The added follow-up checks run separately from the scored dataset. A Chromium run checked refresh during review, quantity edits, the 31-minute city estimate, approval, cancellation and account sign-in.
 
 ## Integration observations
 
@@ -52,6 +52,10 @@ The supplemental local `smoke_untrusted` script identified all eight v1 restaura
 ### Multiple order regression
 
 The local history checks create two simulated orders under one identity and check the aggregate stream, query a specific order over MCP, reject a different user's cancellation, then cancel the newer order and verify the older one remains active. Independent tests cancel the older order first and check history pagination. Chromium also exercised a ₹184 Kadai Paneer order followed by a ₹341 Medu Vada order, refreshed the page, observed both enter ACCEPTED and cancelled only the first from the mobile panel. This is separate from the 40 sample cases.
+
+### Browsing and recovery
+
+Run `python -m scripts.smoke_menu` against the local server on port 8001. The 15-turn replay checks an exclusive ₹500 ceiling, paging, name resolution, a typo, a ₹148 preview and a decline. The production variant stops before the cart edit. These checks are separate from the 40 scored tasks. Local Chromium checks also exercised a malformed saved session, a rejected demo token, blocked browser storage and recovery from a failed sync.
 
 ## Regression example
 

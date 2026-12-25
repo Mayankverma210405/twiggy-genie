@@ -20,8 +20,8 @@ def check_bundle(client):
     if not match:
         return "No Vite entry script on the homepage"
     bundle = client.get(match[1]).raise_for_status().text
-    if not all(word in bundle for word in ("chat/stream", "Dictate message", "Read aloud", "wrap follow-ups", "Refresh orders")):
-        return "Frontend is missing the streaming, voice, follow-up or order controls"
+    if not all(word in bundle for word in ("chat/stream", "Dictate message", "Read aloud", "wrap follow-ups", "Refresh orders", "Reset this tab")):
+        return "Frontend is missing the streaming, voice, follow-up, order or session controls"
     print("PASS streaming API routes and frontend bundle", match[1])
     return None
 

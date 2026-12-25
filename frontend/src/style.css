@@ -1031,3 +1031,12 @@ legend {
 .dispatch .delivery-note small { padding: 0; background: transparent; color: inherit; }
 .dispatch .delivery-note { overflow-wrap: anywhere; text-align: left; }
 .tracking { grid-template-columns: minmax(0, 1fr); }
+
+.session-note {
+  font-size: 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #fff5e9;
+  color: #79431c;
+}
+.clear-tab { margin-left: 14px; }

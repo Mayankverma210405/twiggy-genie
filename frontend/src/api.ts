@@ -13,6 +13,7 @@ export type Chat = {
   version: number
   reply: string
   awaiting_confirmation: boolean
+  awaiting_second_approval?: boolean
   review?: {
     restaurant: string
     city: string
@@ -75,7 +76,7 @@ export class RequestError extends Error {
 }
 
 // Do not automatically resend a write. A lost response may follow a successful commit.
-export async function api<T>(path: string, token = '', body?: unknown): Promise<T> {
+export async function api<T>(path: string, token = '', body?: unknown, timeout = 55000): Promise<T> {
   const headers: Record<string, string> = {}
   if (token) headers.Authorization = 'Bearer ' + token
   if (body) headers['Content-Type'] = 'application/json'
@@ -84,7 +85,7 @@ export async function api<T>(path: string, token = '', body?: unknown): Promise<
     headers,
     cache: 'no-store',
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(55000),
+    signal: AbortSignal.timeout(timeout),
   })
   if (!r.ok) {
     const error = await r.json().catch(() => null)
