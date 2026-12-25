@@ -39,7 +39,7 @@ flowchart TD
 
 ## Search, pricing and ETA
 
-Search filters the open catalogue by city and constraints before ranking. The service sorts by descending dish rating, then shorter ETA, lower price and dish ID. The chat can reorder the restaurant picks by price or ETA. A count is the number of qualifying restaurants. “My usual” looks for a repeated dish across at least two of the last 20 delivered or delivery-aged noncancelled orders. It searches the current catalogue again.
+Search filters the open catalogue by city and constraints before ranking. By default the service sorts by descending dish rating, then shorter ETA, lower price and dish ID. Price or ETA priority applies before the service chooses one dish per restaurant. A count is the number of qualifying restaurants. “My usual” looks for a repeated dish across at least two of the last 20 delivered or delivery-aged noncancelled orders. It searches the current catalogue again.
 
 Search uses supplied latitude and longitude as a pair or the city's reference coordinates. Travel minutes are rounded up from Haversine distance in kilometres multiplied by 60 and divided by 25. Preparation minutes are added to travel. Checkout has a saved city and an optional address string, without address coordinates. It uses the city estimate, a single delivery journey and the slowest dish preparation time assuming parallel preparation. A coordinate-based search can therefore differ from the checkout estimate.
 
@@ -80,7 +80,7 @@ The server stores the last question with the conversation version. A bare number
 
 The selection parser reads the option number and serving count separately. It uses prices from the server's saved search results to explain budget overruns before any cart edit. Suggested replies submit ordinary text against the current conversation version. A valid choice still goes through the authenticated cart and preview tools. Only a current preview can accept an approval.
 
-The conversation stores a result count, page offset, filters and at most three selectable rows. A page change repeats the authenticated search. Availability can change between pages. The stored count describes the last search. Selecting a dish by name requires an explicit command and a unique match on that page. The catalogue vocabulary retains both base names and variants. A unique spelling correction only initiates a read. The cart service validates the selected ID again.
+Single-dish discovery stores a result count, page offset, filters and at most three selectable rows. A page change repeats the authenticated search. Availability can change between pages. The stored count describes the last search. Selecting a dish by name requires an explicit command and a unique match on that page. The catalogue vocabulary retains both base names and variants. A unique spelling correction only initiates a read. The cart service validates the selected ID again.
 
 A pending high-value quote exposes a boolean for the final approval step. It is derived from the stored quote so that an intervening question or page reload cannot hide the final step. Internal approval IDs stay on the server. On startup the browser validates the stored session shape and requests the profile, last turn and cart in parallel. A failed read offers a retry without resending a write.
 
@@ -89,3 +89,14 @@ A pending high-value quote exposes a boolean for the final approval step. It is 
 The API exposes a short Git revision when the deployment supplies a valid commit SHA. The release script waits for the expected revision before starting authenticated tests. This catches a backend-only change when the old and new frontend bundles are identical. A health response establishes process availability. Separate tests exercise the database, streaming, the external MCP client and language interpretation.
 
 For a stated total and serving count, search converts the stricter of the request and profile limits to a per-serving ceiling using integer division. A customer with ₹300 can spend exactly ₹300. “Under ₹300” means at most ₹299. The agent normalizes common spoken limits before requesting a structured interpretation. Unsupported wording can still require clarification. The server checks the full proposed cart again using catalogue prices.
+
+
+## Multi-dish discovery and cart revisions
+
+The meal parser uses the catalogue vocabulary to resolve two to four named dishes. It sends one authenticated MCP search per line with price priority, intersects the sets of restaurant IDs, and sums price times quantity. Only complete meals under the total ceiling are selectable. The ETA is the maximum of the line ETAs at the same restaurant. If terms resolve to the same dish ID the agent skips that combination. It does not try every pair of variants.
+
+Meal discovery keeps a bounded list of complete offers in the per-user chat state and shows three per page. Read-only questions can compare totals and ETA without selecting an offer. A recommendation favors the fastest displayed offer within 10% of the cheapest displayed total, then the lower total. The model cannot invent dish IDs or authorize a write. A selected meal uses one versioned add_to_cart call. The primary dish and additional lines go through one locked database transaction, one aggregate policy check, one edit identifier and one version increment. Refreshing the page restores the current decision.
+
+A named change reads the current cart. Replacements use a fresh eligible search at the same restaurant. A proposed revision stores a typed edit, the observed cart version and proposed total. Apply change checks the version and requests the edit through MCP, which checks it again under lock. Unrelated turns drop the proposal. This step never places an order. Only approval of a fresh preview can place an order, including the existing second approval above ₹2,000.
+
+Run the release checks for the local HTTP regressions in tests/test_meals.py. The additional production smoke check in scripts/smoke_meals.py uses a fresh demo and stops before any cart write. These cases are separate from the official 40 cases.

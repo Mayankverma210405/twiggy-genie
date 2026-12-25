@@ -28,10 +28,10 @@ def propose(old, edit):
 
     if edit.action == "add":
 
-        items[key] = (
-            items.get(key, 0)
-            + (edit.quantity or 1)
-        )
+        # All lines share the cart lock, validation, version and recovery ID.
+        items[key] = items.get(key, 0) + (edit.quantity or 1)
+        for line in edit.additional_items:
+            items[line.dish_id] = items.get(line.dish_id, 0) + line.quantity
 
     elif key not in items:
 

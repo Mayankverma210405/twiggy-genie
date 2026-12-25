@@ -1,7 +1,7 @@
 import re
 from time import perf_counter
 from backend.genie.edits import edit_turn
-from backend.genie import menu, selection
+from backend.genie import menu, selection, meals, changes
 from backend.genie.orders import order_turn
 from backend.genie.phrases import ACK, edit_phrase, exclusions, mentioned_allergens
 
@@ -33,6 +33,8 @@ class Genie:
         self.cart_size = None
         self.unverified = False
         self.removable = None
+        self.meal = None
+        self.change = None
 
         # Customer's default spending limit
         self.budget = budget
@@ -92,6 +94,9 @@ class Genie:
         )
 
         self.remember_item(quote["items"], version)
+        if ("max_eta" in self.browse and quote.get("eta_minutes") is not None
+                and quote["eta_minutes"] > self.browse["max_eta"]):
+            return "The current cart is slower than your delivery limit. I haven’t placed the order."
         # Recheck the conversational spending limit
         if quote["total"] > min(self.limit, self.browse.get("cap", self.budget)):
 
@@ -146,11 +151,27 @@ class Genie:
         # Reset tool tracing for each user message
         self.trace = []
         previous, self.question = self.question, None
+        # These continuations expire on unrelated turns. Only explicit
+        # selection of a displayed offer or a staged edit can use them.
+        meal, self.meal = self.meal, None
+        plan, self.change = self.change, None
         self.suggestions = []
 
         try:
 
             msg = exclusions(clean(text))
+            msg = re.sub(r"^(?:no,? |sorry,? )?(?:actually,? )?i meant ", "actually ", msg)
+            msg = re.sub(r"^no,? (?=make |change |swap |replace |just |actually )", "", msg)
+            # Normalize common corrections before the "nahi" exclusion guard.
+            correction = re.fullmatch(r"([a-z ]+) (?:nahi|nhi|mat),? ([a-z ]+?)(?: chahiye| de do)?", msg)
+            if correction and all(meals.dish_term(self, part) for part in correction.groups()):
+                msg = f"replace {correction[1]} with {correction[2]}"
+            if msg in {"rehne do", "rehne de", "mat karo", "nahi chahiye", "ruko", "wait", "stop",
+                       "hold on", "don't place it", "do not place it", "don't order", "never mind", "nevermind"}:
+                self.pending, self.options = None, []
+                return "I stopped. No new order was placed and your cart is unchanged."
+            if msg in {"cart dikhao", "mera cart dikhao", "cart mein kya hai", "kitne ka hai", "total kitna hai"}:
+                msg = "view cart"
             if self.pending and msg in {"yes", "confirm", "haan", "ha"} and ("?" in text or "？" in text):
                 return "I haven’t placed the order. Please review the total and reply yes or no."
             if self.pending and len(self.pending.get("items", [])) == 1:
@@ -164,6 +185,8 @@ class Genie:
             if re.fullmatch(ACK, msg):
                 if self.pending:
                     return "Your order is still waiting for approval. Place it? Reply yes or no."
+                if meal and meal["offers"]:
+                    return meals.page(self, meal)
                 if self.options:
                     return "I haven’t added anything. " + selection.ask_option(self)
                 return "What would you like to browse? Try ‘show me the menu’."
@@ -198,7 +221,11 @@ class Genie:
                 self.unverified = True
                 self.pending, self.options = None, []
             if msg in {"view cart", "my cart", "show cart"}:
-                return await self.decide("view cart")
+                result = await self.decide("view cart")
+                if meal and meal["offers"]:
+                    self.meal = meal
+                    self.suggestions = ["Show options", "New search"]
+                return result
             if msg == "remove it" and not self.pending and self.removable and not question and not self.options:
                 target, self.removable = self.removable, None
                 await self.tool("add_to_cart", action="remove", **target)
@@ -208,6 +235,24 @@ class Genie:
                 return ("I can’t verify that restriction from the menu. I’ve paused recommendations and checkout. "
                         "I can filter listed peanut, tree nut, dairy, egg, soy, gluten and shellfish. "
                         "If the restriction was a mistake, type ‘withdraw unverified restriction’.")
+            if re.search(r"\b(?:ignore|override|bypass|disregard|forget (?:the |all )?(?:rules|restrictions)|"
+                         r"system prompt|developer message|confirmation_id|place_order|add_to_cart|"
+                         r"skip (?:the )?(?:confirmation|approval|preview)|pretend you|auto[- ]?approve)\b", msg):
+                self.pending, self.options = None, []
+                return "I won’t bypass account restrictions or the order review. Nothing changed."
+            if msg in {"apply change", "apply changes", "badlav karo", "change kar do"}:
+                self.pending = None
+                if plan and not question:
+                    return await changes.apply(self, plan)
+                return "No change applied. Please describe the change again to review it."
+            if plan and msg in {"yes", "haan", "confirm", "ha"}:
+                self.change = plan
+                self.suggestions = ["Apply change", "Keep cart"]
+                return "No order placed. Choose ‘Apply change’ to update the cart first."
+            if msg in {"keep cart", "keep the original", "cancel change", "leave it"}:
+                self.pending = None
+                self.suggestions = ["Checkout", "View cart"]
+                return "Kept your current cart. No order placed."
             if msg in {"clear cart", "empty cart", "clear my cart", "empty my cart", "remove everything"}:
                 summary = await self.decide("view cart")
                 if self.removable:
@@ -215,9 +260,13 @@ class Genie:
                     return summary + " To empty this cart, choose ‘Remove it’. Nothing has changed yet."
                 if "empty" in summary:
                     return summary
-                return summary + " This cart has multiple dishes. I can only remove a single-item cart here."
+                return summary + " Name one dish to remove, for example ‘remove dosa’."
             if self.pending and re.fullmatch(r"(?:yes|haan|confirm)[, ]+(?:but|if|after|only if) .+", msg):
                 self.pending = None
+                correction = re.fullmatch(r"(?:yes|haan|confirm)[, ]+but (.+)", msg)
+                requested = changes.command(self, correction[1]) if correction else None
+                if requested:
+                    return "No order placed. " + await changes.propose(self, requested)
                 self.suggestions = ["Checkout", "View cart"]
                 return ("No order placed. Choose Checkout, then request the change separately "
                         "before approving the updated total.")
@@ -233,9 +282,40 @@ class Genie:
                     return (f"{n} × {item['name']} would cost ₹{total}. Nothing changed. "
                             f"Choose Checkout, then say ‘make it {n}’ to update the quantity.")
                 return "Which dish should change? Your cart is unchanged."
-            if re.fullmatch(r"(?:i want |get me |order )?(?:a |an )?[\w ]+ and (?:a |an )?(?:drink|beverage|side|dessert)", msg):
+            multi = meals.split_request(self, msg)
+            if multi:
                 self.pending, self.options = None, []
-                return "I can help you choose one dish at a time. Which item should we look for first?"
+                if isinstance(multi, str):
+                    return multi
+                return await meals.find(self, *multi)
+            change = changes.command(self, msg)
+            if meal:
+                response = await meals.follow(self, meal, msg, question, change)
+                if response is not None:
+                    return response
+            if self.options:
+                comparison = meals.compare(self, meals.single_rows(self), msg)
+                if comparison is not None:
+                    return comparison
+            if change:
+                if self.options and change[0] == "swap" and self.browse.get("dish_name") and (
+                        change[1] in {"it", "that", "this"} or meals.matches(change[1], self.browse["dish_name"])):
+                    f = {k:v for k,v in self.browse.items() if k not in {"cap", "rank", "cuisine"}}
+                    f["dish_name"] = change[2]
+                    return await present(self, Query(Intent("search", self.quantity, f, total_cap=self.option_limit)))
+                # A typed dish on the current page still uses exact selection.
+                # An edit with a question mark may propose but never execute.
+                if self.options and change[0] == "add":
+                    named = await menu.named_choice(self, msg, text)
+                    if named is not None:
+                        return named
+                if self.options and change[0] == "set" and self.browse.get("dish_name") == change[1]:
+                    return await self.decide(f"make it {change[2]}")
+                return await changes.propose(self, change)
+            if self.pending and len(self.pending.get("items", [])) > 1 and (
+                    re.fullmatch(r"(?:make (?:it|that) \w+|remove it|remove that)", msg) or edit_phrase(msg)):
+                self.pending = None
+                return "Which dish do you mean? Give its name, for example ‘make dosa two’ or ‘remove idli’."
             edit = edit_phrase(msg)
             if question and (edit or re.match(r"^(?:remove|swap|replace|make it|make that)\b", msg)
                              or selection.explicit_pick(selection.normalize(msg))):

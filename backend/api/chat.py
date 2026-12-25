@@ -47,6 +47,8 @@ router = APIRouter(
 # Only persist approved conversation fields
 FIELDS = (
     "question",
+    "meal",
+    "change",
     "unverified",
     "removable",
     "browse",

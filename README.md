@@ -10,6 +10,18 @@ Open the public app in a fresh tab. **Bengaluru · Demo** works without a passwo
 
 Turn on **Tool trace** and try “I have ₹300 and half an hour. Kuch spicy veg dikhao, no peanuts please.” Expect vegetarian picks with spice 4–5, a ₹300 ceiling, a 30-minute city estimate and the listed peanut exclusion. Try “show more”, “previous page” and then choose one dish. Check the preview and reply “no”. The quote closes and the cart stays intact.
 
+## Try a meal with two dishes
+
+Use a fresh Bengaluru demo with the ₹1,000 budget. Turn on Tool trace.
+
+1. Ask “Bhai do dosa aur ek idli 1000 ke andar”. Try “compare options” and “kaunsa best hai”. These turns leave the cart empty.
+2. Say “make dosa one” and “pehla wala”. The v1 demo should show a ₹544 review for a dosa and idli. Both items enter one cart together.
+3. Ask “idli ki jagah medu vada kar do”. Check the proposed total and choose **Apply change**. Check the revised delivery estimate. The new cart still needs approval.
+4. Ask “make dosa two”, choose **Apply change**, and verify ₹816. Say “no” and then “yes”. The declined quote cannot place an order.
+5. To see a recovery, use a new demo and ask for “dosa and rasmalai”, then “replace rasmalai with idli”. The first request has no eligible shared restaurant in the Bengaluru catalogue.
+
+Genie compares two to four distinct dish requests from one restaurant. A top pick favors the shortest ETA among displayed offers within 10% of the lowest displayed total. “Fastest” compares the options on the current page. Unsupported phrasing, overlapping dish names and unavailable combinations can require clarification. Name the item when changing a multi-item cart. The cart panel shows every line. Individual stepper buttons are for single-item reviews.
+
 ## Try an order
 
 1. Open the app in a fresh browser session. Use the Bengaluru vegetarian demo, or select **Create account** to supply a username, password, address, city, diet, allergens and budget. A new demo gets its own identity. No shared credentials are needed.
@@ -82,7 +94,7 @@ Use the value in the client's private bearer-token field or set the HTTP header 
 | `search_restaurants` | Search by dish, cuisine, spice, budget, rating or ETA. Returns one eligible pick per matching restaurant. |
 | `get_menu` | Set `restaurant_id` to `R001` for the eligible Bengaluru menu. |
 | `view_cart` | Read the contents, total and current version. |
-| `add_to_cart` | Use the returned dish ID and latest `expected_version`. Supports add, set, remove and swap. |
+| `add_to_cart` | Use the returned dish ID and latest `expected_version`. Supports add, set, remove and swap. For an atomic multi-dish add, include up to three more distinct lines in `additional_items`, each with `dish_id` and `quantity`. |
 | `preview_order` | Obtain an expiring quote for this version and show the exact basket to the customer. |
 | `place_order` | Submit the preview ID after approval. If challenged, wait for another approval before sending both IDs. |
 | `track_order` | Read the customer's simulated order using its returned ID. |

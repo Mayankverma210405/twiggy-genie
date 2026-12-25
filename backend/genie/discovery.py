@@ -152,9 +152,9 @@ def model_context(bot):
 def option(row):
     # No raw restaurant descriptions. Only persist what the next turn uses.
     return {
-        "dish": {k: row["dish"][k] for k in ("id", "name", "price", "prep_minutes", "spice_level")
+        "dish": {k: row["dish"][k] for k in ("id", "name", "price", "prep_minutes", "spice_level", "rating")
                  if k in row["dish"]},
-        **{k: row[k] for k in ("restaurant_id", "restaurant_name", "eta_minutes") if k in row}
+        **{k: row[k] for k in ("restaurant_id", "restaurant_name", "eta_minutes", "restaurant_rating") if k in row}
     }
 
 

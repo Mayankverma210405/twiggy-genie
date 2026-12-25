@@ -19,6 +19,8 @@ FIELDS = {
     "dish_id": ("Use a returned dish ID. For edits use the existing cart item.", "D0001"),
     "action": ("Add servings, set an absolute quantity, remove or swap a dish.", "set"),
     "replacement_id": ("For swap only, another dish ID from the same restaurant.", "D0002"),
+    "additional_items": ("Up to 3 further distinct dishes in one versioned add. No prices.",
+                         [{"dish_id": "D0002", "quantity": 1}]),
     "quantity": ("Positive servings for add or set only.", 2),
     "expected_version": ("Latest version from view_cart. Refresh after a conflict.", 0),
 }

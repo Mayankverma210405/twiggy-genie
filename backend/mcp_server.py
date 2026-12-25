@@ -133,7 +133,9 @@ TOOLS = {
     ),
 
     "add_to_cart": ToolSpec(
-        "Add a dish by default. Set an absolute quantity with set, "
+        "Add a dish by default. For 2–4 different dishes at one restaurant, use add with "
+        "the first dish, additional_items and expected_version for one atomic update. "
+        "Set an absolute quantity with set, "
         "remove a dish with remove, or swap using replacement_id. "
         "Use the customer’s selection and expected_version from view_cart. Never supply prices. Preview again after any change.",
         AddItem,
