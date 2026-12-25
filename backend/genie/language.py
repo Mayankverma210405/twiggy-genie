@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 from typing import Literal
 
 import httpx
@@ -8,6 +9,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from backend.genie.engine import Genie
+from backend.genie import selection
 from backend.genie.discovery import model_context
 from backend.genie.intent import is_preference_search
 
@@ -43,7 +45,7 @@ Available actions:
 
 quantity = absolute number of servings requested.
 option = explicitly selected restaurant option number.
-cheapest = customer wants the least expensive choice.
+cheapest = customer asks about or requests the least expensive choice.
 fastest = customer wants the fastest delivery.
 search = customer switches dishes, asks availability, or adds a search filter.
 Never map a new food request to choosing an old option.
@@ -216,7 +218,15 @@ class LanguageGenie(Genie):
                 ))):
             return "Please state the new search with your restrictions, or select an option separately."
 
-        # Convert model output into a supported operation
+        # A model prediction cannot turn an information request, a negation
+        # or an uncertain transcript into a write.
+        if selection.NEGATED.search(msg) or any(x in msg.split() for x in ("maybe", "or", "either")):
+            return question
+        if text.rstrip().endswith("?") or selection.QUESTION.search(msg):
+            if action in {"cheapest", "fastest"}:
+                return selection.compare(self, action)
+            return question
+
         if action == "quantity" and 1 <= number <= 999999:
 
             return await super().respond(
@@ -225,9 +235,11 @@ class LanguageGenie(Genie):
 
         if action == "option" and 1 <= number <= len(self.options):
 
-            return await super().respond(
-                f"option {number}"
-            )
+            # Only a complete local selection may edit a cart. For free-form
+            # references the model can propose a choice and ask the user.
+            self.suggestions = [f"Option {number}"]
+            row = self.options[number - 1]
+            return f"Did you mean option {number}, {row['dish']['name']} from {row['restaurant_name']}? Select it to review."
 
         if action in {"cheapest", "fastest"} and number == 0:
 
@@ -259,6 +271,14 @@ class LanguageGenie(Genie):
             ]
 
             if len(winners) == 1:
+                # The customer's wording must independently authorize the same
+                # ranking as the model. A prefix alone is not consent to add.
+                metric = (r"(?:cheaper|cheapest|least expensive|lowest price)"
+                          if action == "cheapest" else r"(?:fastest|faster|quickest|quicker)")
+                command = (r"(?:please )?(?:add|get me|choose|pick|give me|i want) (?:the )?"
+                           + metric + r"(?: one| option)?(?: please)?")
+                if not re.fullmatch(command, msg):
+                    return selection.compare(self, action)
 
                 return await super().respond(
                     f"option {winners[0]}"
@@ -306,8 +326,12 @@ class LanguageGenie(Genie):
                 "Please retry with your restrictions."
             )
 
-        return (
-            merge(intent, plan, self.budget),
-            "I couldn’t identify a single food request. Would you like to search "
-            "by dish, price or delivery time?"
-        )
+        result = merge(intent, plan, self.budget)
+        if result is None:
+            # Do not offer an unrestricted browse when constraints were unclear.
+            if (set(intent.filters) - {"dish_name", "max_price"} or
+                    intent.filters.get("max_price", self.budget) < self.budget or
+                    any(word in text.casefold() for word in ("without", "allerg", "free", "no ", "avoid"))):
+                return None, "I didn’t catch the full request. Which dish and restrictions should I use?"
+            return None, self.offer_browse()
+        return result, ""

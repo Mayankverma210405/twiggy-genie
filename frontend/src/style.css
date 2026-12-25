@@ -973,3 +973,18 @@ legend {
   height: 16px;
   width: 16px;
 }
+
+.follow-ups {
+  margin: 8px 0 4px;
+}
+.follow-ups button.outline {
+  border-radius: 18px;
+  border-color: #eccdb6;
+  padding: 8px 13px;
+  color: #873717;
+  font-size: 14px;
+  min-height: 38px;
+}
+.follow-ups button.outline:enabled:hover {
+  background: #fff3e6;
+}

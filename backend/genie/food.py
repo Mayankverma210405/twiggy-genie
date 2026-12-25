@@ -172,14 +172,15 @@ def merge(local, plan, budget):
         return None
 
     # Avoid completely unspecified searches
-    if not any(
+    if plan.total_cap < 0 and not f.get("allergens") and not any(
         k in f
         for k in (
             "dish_name",
             "cuisine",
             "diet",
             "min_spice",
-            "max_spice"
+            "max_spice",
+            "max_eta"
         )
     ):
         return None

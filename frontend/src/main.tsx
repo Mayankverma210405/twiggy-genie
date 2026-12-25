@@ -458,6 +458,20 @@ function App() {
                                 : 'No MCP tools called'}
                             </code>
                           ))}
+                        {latest && !pending && !!answer.suggestions?.length && (
+                          <div className="wrap follow-ups" aria-label="Suggested replies">
+                            {answer.suggestions.map((suggestion) => (
+                              <button
+                                key={suggestion}
+                                className="outline"
+                                disabled={disabled}
+                                onClick={() => send(suggestion)}
+                              >
+                                {suggestion}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         {latest && pending && (
                           <div className="wrap approval">
                             <button

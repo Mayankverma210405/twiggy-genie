@@ -45,6 +45,7 @@ router = APIRouter(
 
 # Only persist approved conversation fields
 FIELDS = (
+    "question",
     "browse",
     "offset",
     "options",
@@ -102,6 +103,7 @@ class Reply(BaseModel):
     reply: str
 
     tools: list[str]
+    suggestions: list[str] = Field(default_factory=list, max_length=3)
 
     awaiting_confirmation: bool
     review: Review | None = None
@@ -122,6 +124,7 @@ def public(version, state):
         version=version,
         reply=state.get("reply", default),
         tools=state.get("tools", []),
+        suggestions=state.get("suggestions", []),
         awaiting_confirmation=bool(state.get("pending")),
         review=Review.model_validate(state["pending"]) if state.get("pending") else None,
         last_order_id=state.get("order_id")
@@ -194,6 +197,7 @@ async def run_turn(auth, user, state, text, emit=None):
                     # Internal evaluation metadata, never accepted from the client.
                     interpreter="rules" if agent is Genie else "model_enabled",
                     reply=reply,
+                    suggestions=bot.suggestions,
                     tools=bot.trace
                 )
 

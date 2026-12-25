@@ -1,10 +1,11 @@
 import re
 from time import perf_counter
 from backend.genie.edits import edit_turn
+from backend.genie import selection
 from backend.genie.phrases import ACK, edit_phrase, exclusions
 
 from backend.genie.intent import Intent, parse
-from backend.genie.discovery import CLEAR, MORE, Query, clean, present, query, unsupported_exclusion
+from backend.genie.discovery import CLEAR, MORE, Query, clean, constrain, present, query, unsupported_exclusion
 
 
 # Represents a failed MCP tool operation
@@ -20,6 +21,8 @@ class Genie:
         # Authenticated MCP client session
         self.session = session
         self.emit = None
+        self.question = None
+        self.suggestions = []
         self.browse = {}
         self.offset = 0
         self.profile = {}
@@ -33,6 +36,7 @@ class Genie:
         # Current ordering constraints
         self.limit = budget
         self.option_limit = budget
+        self.option_filters = {}
 
         # Remember previously recommended dishes
         self.options = []
@@ -128,6 +132,8 @@ class Genie:
 
         # Reset tool tracing for each user message
         self.trace = []
+        previous, self.question = self.question, None
+        self.suggestions = []
 
         try:
 
@@ -136,7 +142,7 @@ class Genie:
                 if self.pending:
                     return "Your order is still waiting for approval. Place it? Reply yes or no."
                 if self.options:
-                    return "I haven’t added anything. Which option would you like? Try ‘option 1’ or ask for a different dish."
+                    return "I haven’t added anything. " + selection.ask_option(self)
                 return "What would you like to browse? Try ‘show me the menu’."
             if msg in {"aur dikhao", "aur options", "aur batao"}:
                 msg = "show more"
@@ -148,6 +154,21 @@ class Genie:
                 return ("I can’t verify that restriction from the menu. I can filter listed "
                         "peanut, tree nut, dairy, egg, soy, gluten and shellfish allergens. "
                         "I haven’t changed your cart.")
+            # A short answer can only resolve the immediately preceding question.
+            # Neither a spoken guess nor a language-model result can approve a quote.
+            if msg in {"yes", "confirm", "haan", "ha"} and not self.pending:
+                if self.options:
+                    return selection.ask_option(self)
+                if previous == "cart":
+                    return await self.decide("view cart")
+                if previous == "browse":
+                    return await present(self, Query(Intent("search", 1, {"max_price": self.budget})))
+                if previous == "taste":
+                    return self.ask_taste()
+                if self.order_id:
+                    return "No new order was placed. Check your latest order for its status."
+                self.suggestions = ["Show menu", "View cart"]
+                return "Nothing is awaiting approval. Would you like to browse the menu or view your cart?"
             if msg in CLEAR:
                 self.pending, self.options = None, []
                 self.browse = {k: v for k, v in self.browse.items() if k in ("allergens", "diet")}
@@ -160,11 +181,52 @@ class Genie:
                     filters.pop("cuisine", None)
                 request = Query(Intent("search", self.quantity, filters), rank=self.browse.get("rank", ""))
                 return await present(self, request, more=bool(self.options))
-            if self.options and msg in {"1", "2", "3"}:
-                return f"Did you mean 'option {msg}' or 'make it {msg}'?"
-            if msg in {"hi", "hello", "hey", "something nice", "surprise me", "kuch acha"}:
+            spoken = selection.normalize(msg)
+            if self.options and not self.pending:
+                if spoken in {"option", "choice", "which options", "repeat options", "options"}:
+                    return selection.ask_option(self)
+                if re.fullmatch(r"[1-9]|one|two|three", spoken):
+                    n = selection.number(spoken)
+                    if previous == "option_number" and not text.rstrip().endswith("?"):
+                        return await self.select(n)
+                    self.suggestions = ([f"Option {n}"] if n <= len(self.options) else []) + [f"Make it {n}"]
+                    return f"Did you mean 'option {n}' or 'make it {n}'?" if n <= len(self.options) else (
+                        f"I showed {len(self.options)} options. Did you mean {n} servings?")
+                if re.fullmatch(r"(?:which|what)(?: one| option)?(?: is|'s) (?:the )?(?:cheapest|cheaper|fastest|quickest)", spoken):
+                    return selection.compare(self, "fastest" if spoken.endswith(("fastest", "quickest")) else "cheapest")
+                portions = re.fullmatch(selection.PORTIONS, spoken)
+                if portions:
+                    return await self.decide(f"make it {selection.number(portions['qty'])}")
+            pick = selection.explicit_pick(spoken)
+            if pick and not text.rstrip().endswith("?"):
+                return await self.select(pick.index, pick.quantity)
+            if pick or selection.MENTION.search(spoken):
                 self.pending = None
-                return "Would you prefer something spicy, a light meal, or a dessert?"
+                if not self.options:
+                    return "I need a current list of choices first. What would you like to browse?"
+                # Never guess when the customer adds a constraint to an existing pick.
+                if re.search(r"\b(?:without|allergic|no|avoid|free|under|below|within|veg|vegetarian|nonveg|jain|eggetarian|gluten|peanuts?|dairy|eggs?|soy|shellfish|nuts?|min(?:ute)?s?)\b|₹", spoken):
+                    self.options = []
+                    # Keep recognized exclusions for the next search. A number
+                    # in this utterance may be an index, never infer servings.
+                    extra = parse("food " + spoken, budget=self.budget)
+                    if extra.action == "search":
+                        extra.filters.pop("dish_name", None)
+                        extra.quantity = 1
+                        constrain(self, Query(extra))
+                    return "I haven’t added anything. Which dish should I search for with those restrictions? Include them in the search."
+                return selection.ambiguous_pick(self, spoken)
+            if re.fullmatch(r"(?:what|which|how many)(?: \w+){0,8} in [a-z]+", spoken):
+                city = self.profile.get("city", "")
+                where = spoken.rsplit(" in ", 1)[1]
+                if city and where in {"bengaluru", "delhi", "pune", "chennai", "hyderabad", "mumbai"} and where != city.casefold():
+                    self.pending, self.options = None, []
+                    self.question = "browse"
+                    self.suggestions = ["Show menu"]
+                    return f"Your delivery city is {city}. I can only show food available there. Browse {city}?"
+            if msg in {"hi", "hello", "hey", "something nice", "surprise me", "kuch acha"}:
+                self.pending, self.options = None, []
+                return self.ask_taste()
             if msg in {"how many", "how many options", "how many are there"} and self.browse.get("max_price") is not None:
                 filters = {k: v for k, v in self.browse.items() if k not in ("cap", "rank")}
                 return await present(self, Query(Intent("search", self.quantity, filters), count=True))
@@ -196,6 +258,46 @@ class Genie:
                 "Please check your cart."
             )
 
+
+    def ask_taste(self):
+        self.question = "taste"
+        self.suggestions = ["Something spicy", "A light meal", "Dessert"]
+        return "Would you prefer something spicy, a light meal, or a dessert?"
+
+    def offer_browse(self):
+        self.question = "browse"
+        self.suggestions = ["Show menu", "Something spicy", "Under ₹300"]
+        return "I’m not sure which food you meant. Would you like to see options that fit your preferences?"
+
+    async def select(self, number, quantity=None):
+        # Only server-held options supply dish IDs and prices. Validate the whole
+        # request before changing the active quantity or reaching the cart.
+        self.pending = None
+        if not self.options:
+            return "I need a current list of choices first. What would you like to browse?"
+        if not 1 <= number <= len(self.options):
+            return f"I only showed {len(self.options)} options. " + selection.ask_option(self)
+        n = self.quantity if quantity is None else quantity
+        if not 1 <= n <= 999999:
+            return "How many servings would you like? Choose a positive quantity."
+        row = self.options[number - 1]
+        dish = row["dish"]
+        if dish["price"] * n > self.option_limit:
+            return selection.budget_reply(self, number, n)
+        cart = await self.tool("view_cart")
+        if cart["items"]:
+            self.question = "cart"
+            self.options = []
+            self.suggestions = ["View cart", "Checkout"]
+            return "Your cart already contains food. Would you like to review it before changing dishes?"
+        self.options = []
+        cart = await self.tool("add_to_cart", dish_id=dish["id"], quantity=n,
+                               expected_version=cart["version"])
+        self.quantity = n
+        self.limit = self.option_limit
+        self.filters = self.option_filters
+        self.travel = row["eta_minutes"] - dish["prep_minutes"]
+        return await self.preview(cart["version"])
 
     async def respond(self, text):
         return await self.decide(text)
@@ -286,10 +388,8 @@ class Genie:
             and not quote
         ):
 
-            return (
-                "There is no active preview. "
-                "Would you like to review your cart?"
-            )
+            self.suggestions = ["View cart", "Show menu"]
+            return "Nothing is awaiting approval. What would you like to do next?"
 
         # Explicit customer confirmation
         if intent.action == "confirm":
@@ -387,60 +487,10 @@ class Genie:
         if change is not None:
             return change
 
-        pick = re.fullmatch(
-            r"(?:option\s*)?([1-3])",
-            text.strip().lower()
-        )
-
+        pick = selection.explicit_pick(selection.normalize(clean(text)))
         if pick:
-
-            index = int(pick[1]) - 1
-
-            if index >= len(options):
-
-                self.options = options
-
-                return "Which available dish would you like?"
-
-            # Retrieve trusted current cart state
-            cart = await self.tool("view_cart")
-
-            if cart["items"]:
-
-                return (
-                    "Your cart already contains food. "
-                    "Would you like to view your cart?"
-                )
-
-            # Use the previously retrieved dish ID
-            dish = options[index]["dish"]
-
-            # Check the updated quantity against the original budget
-            if dish["price"] * self.quantity > self.option_limit:
-
-                self.options = options
-
-                return (
-                    "That exceeds your limit. "
-                    "Choose another option or reduce the quantity."
-                )
-
-
-            cart = await self.tool(
-                "add_to_cart",
-                dish_id=dish["id"],
-                quantity=self.quantity,
-                expected_version=cart["version"]
-            )
-
-            self.limit = self.option_limit
-            self.filters = self.option_filters
-            self.travel = options[index]["eta_minutes"] - dish["prep_minutes"]
-
-            # Always display a preview before ordering
-            return await self.preview(
-                cart["version"]
-            )
+            self.options = options
+            return await self.select(pick.index, pick.quantity)
 
         # Search for food using authenticated MCP tools
         if intent.action == "search":

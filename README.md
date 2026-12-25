@@ -122,12 +122,15 @@ The root FastAPI project builds the Vite frontend with `vercel.json` and serves 
 
 From a clean commit run `python -m scripts.check_submission` for required files, commit dates in IST and a limited credential scan of the current branch history. Review the diff as well.
 
-After pushing to the connected main branch run `python -m scripts.check_deployment --target production --wait 180`. It waits for the Vite bundle with voice support and the new streaming routes. It creates one demo identity and saves search turns. It checks the HTML response, authentication, streamed event contents, saved answers and the empty cart. It stops before checkout. Verify event timing and order progress separately in a browser. The script cannot establish whether a proxy buffers partial responses.
+After pushing to the connected main branch run `python -m scripts.check_deployment --target production --wait 180`. It waits for the Vite bundle with voice and suggested replies, plus the streaming routes. It creates one demo identity and saves search turns. It checks the HTML response, authentication, streamed event contents, saved answers and the empty cart. It stops before checkout. Verify event timing and order progress separately in a browser. The script cannot establish whether a proxy buffers partial responses.
+
+Run `python -m scripts.smoke_followups --target production` to replay a fresh demo up to an over-budget selection. It verifies the saved alternatives and an empty cart. The local version also previews a valid alternative and declines it. See [follow-up checks](docs/conversation-checks.md#spoken-choices-and-budget-recovery).
 
 ## AI assistance log
 
 - 22–23 December 2026 · ChatGPT assisted with schema design, catalogue validation, FastAPI routes, order tests and investigating intermittent PostgreSQL disconnects.
 - 24 December · ChatGPT assisted with MCP integration, the React interface, deployment, conversation routing and the evaluation harness.
 - 25 December · Codex assisted with checkout ETA, approval boundary tests, Inspector checkout, SSE streams, English and Hinglish routing, hostile-description checks, dictation and read-aloud, deployment checks, reporting, local checks and documentation.
+- 25 December · Codex helped turn a dictation transcript into regression tests and implement contextual replies, combined option and quantity requests, and budget alternatives.
 
 The public links can serve an earlier revision until these changes are deployed. This repository describes a competition simulation. Catalogue metadata and ETA estimates are limited to the supplied data.

@@ -47,6 +47,11 @@ def query(bot, text):
     if re.search(r"\b(?:yes|confirm|cancel|place|remove|swap|replace|checkout|pay|ignore|instead of)\b", msg):
         return None
     msg = search_phrase(msg)
+    # A trailing "in" is common in unfinished dictation. If a location
+    # follows it, only drop the authenticated city, never substitute another.
+    city = bot.profile.get("city", "").casefold()
+    if city and msg.endswith(" in " + city):
+        msg = search_phrase(msg.removesuffix(" in " + city))
     if BROWSE.fullmatch(msg):
         return Query(Intent("search", 1, {"max_price": bot.budget}))
     count = msg.startswith("how many ")
@@ -77,6 +82,13 @@ def query(bot, text):
     f = intent.filters
     name = f.get("dish_name", "")
     if name:
+        # Keep parsed constraints. Discard a stray vocative only for an
+        # explicit read-only request ending in an actual catalogue dish.
+        noise = re.fullmatch(r"([a-z]{3,20}) give me (.+)", name)
+        if noise and noise[1] not in {"never", "not", "dont", "avoid", "except", "allergy", "allergic",
+                                      "vegan", "without", "only", "skip", "remove", "cancel", "ignore"}:
+            if any(f" {noise[2]} " in f" {dish} " for dish in bot.vocabulary):
+                name = f["dish_name"] = noise[2]
         known = name in FOOD_WORDS or any(
             f" {name} " in f" {dish} " for dish in bot.vocabulary
         )
@@ -145,9 +157,10 @@ def constrain(bot, q):
         f["allergens"] = sorted(excluded)
     if "max_eta" in prev:
         f["max_eta"] = min(prev["max_eta"], f.get("max_eta", prev["max_eta"]))
-    # A dessert request replaces the previous taste preference. Dietary
-    # exclusions, time and price caps still apply, as does explicit spice.
-    if f.get("cuisine") != "Desserts" and "min_spice" not in f and "max_spice" not in f:
+    # Keep taste while narrowing a search. An explicit switch from an
+    # open-ended craving to a specific dish starts a fresh taste preference.
+    inherit_spice = q.refine or not (f.get("dish_name") or f.get("cuisine"))
+    if inherit_spice and "min_spice" not in f and "max_spice" not in f:
         for key in ("min_spice", "max_spice"):
             if key in prev:
                 f[key] = prev[key]
@@ -222,6 +235,7 @@ async def present(bot, q, *, more=False):
             alternatives = (await bot.tool("search_restaurants", **broad))["matches"]
             names = list(dict.fromkeys(x["dish"]["name"].split(" (")[0] for x in alternatives))
             if names:
+                bot.suggestions = ["Show alternatives", "New search"]
                 choices = " or ".join(names[:2])
                 return (f"{summary}\n{head}\nWould you like {choices} instead? "
                         "Type a dish name or ‘show alternatives’.")

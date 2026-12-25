@@ -65,3 +65,9 @@ The simulator avoids background jobs. Its accelerated state clock is independent
 ## Voice input and output
 
 Recognition and synthesis are optional client features. The microphone starts on a user gesture, stops on cancellation or page hiding and ignores late results from an old session. Only a final transcript may update the draft. Oversized drafts are refused in full to avoid dropping a trailing allergen. The hook cannot submit a turn or approve a quote. Reading the latest public answer stops the microphone first to avoid transcription of the assistant's speech. The trade-off is device-dependent availability and accuracy.
+
+## Follow-up decisions
+
+The server stores the last question with the conversation version. A bare number can select a dish only immediately after a request for its option number. Otherwise Genie asks whether the number means a choice or a quantity. A new named dish or cuisine can replace a taste preference. The diet, allergens, price ceiling and delivery deadline still apply.
+
+The selection parser reads the option number and serving count separately. It uses prices from the server's saved search results to explain budget overruns before any cart edit. Suggested replies submit ordinary text against the current conversation version. A valid choice still goes through the authenticated cart and preview tools. Only a current preview can accept an approval.

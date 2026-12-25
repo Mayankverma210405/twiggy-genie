@@ -30,7 +30,7 @@ Start the seeded local API with Groq disabled on port 8001 as shown in the [READ
 python -m scripts.eval_dialogue --report "/tmp/twiggy-eval-$(date +%s).json"
 ```
 
-The report uses fresh timings. Use `bash scripts/check_release.sh` with both test ports free for the full local checks. This change set passed 61 unittest cases plus separate chat, MCP and order smoke checks. A Chromium run checked refresh during review, quantity edits, the 31-minute city estimate, approval, cancellation and account sign-in.
+The report uses fresh timings. Use `bash scripts/check_release.sh` with both test ports free for the full local checks. A subsequent local run passed 72 unittest cases plus separate chat, MCP and order smoke checks. The added follow-up checks run separately from the scored dataset. A Chromium run checked refresh during review, quantity edits, the 31-minute city estimate, approval, cancellation and account sign-in.
 
 ## Integration observations
 

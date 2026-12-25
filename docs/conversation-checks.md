@@ -61,3 +61,13 @@ Search uses the authenticated city and estimated travel times. “New search” 
 4. Deny microphone access or use a browser without recognition. Repeat the search by typing. The text flow must still work.
 
 Automated Chromium checks used simulated recognition and synthesis events. A real device is needed to judge recognition accuracy and sound quality.
+
+## Spoken choices and budget recovery
+
+Use a fresh Bengaluru vegetarian demo with a ₹1,000 budget. Send “hello”, “like something spicy” and “yes”. Expect a search and then a choice prompt. No order should be placed.
+
+1. Ask for dosa. Try “don't option 2 3 servings” followed by “Mount option to with three servings”. Both turns should leave the cart empty.
+2. Send “option two with three servings”. With the seeded prices, ₹1,029 exceeds the limit by ₹29. Expect the alternatives of three at ₹272 or two at ₹343. Refresh and check that the suggestions still work.
+3. Tap **Option 1, 3 servings**. Check the ₹816 preview and decline. The cart should keep the items.
+
+Run `python -m scripts.smoke_followups` against the development server on port 8001. With `--target production` the script creates a demo and saves the conversation through step 2. It stops before any cart edit. These are additional regression checks and do not count toward the 40 evaluation cases.

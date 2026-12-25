@@ -30,8 +30,24 @@ def exclusions(msg):
 
 def search_phrase(msg):
     # This normalization is only used by the search router.
+    msg = msg.replace("’", "'")
     msg = re.sub("^" + ACK + r"[, ]+", "", msg)
     msg = re.sub(r"^(?:bhai[, ]+)?(?:mujhe |mere liye )?", "", msg)
+    # Polite framing is disposable only on the read-only search route.
+    msg = re.sub(r"^(?:(?:please|hey|genie|well|um|uh|actually)[, ]+)+", "", msg)
+    msg = re.sub(r"^(?:i(?:'d| would)? (?:really )?(?:like|love)|i'm (?:craving|looking for|in the mood for)"
+                 r"|i feel like|like|can (?:i|we) (?:have|get|see)|could (?:i|we) (?:have|get|see)"
+                 r"|(?:can |could )?you (?:show|give|find) me|give me|how about|what about) ", "", msg)
+    msg = re.sub(r"^(?:can|could|may) (?:i|we) (?:not )?(?:know|see|ask) ", "", msg)
+    msg = re.sub(r"^what (?:all )?(?:things|items|meals|choices|dishes|food|options) (?:are |is )?"
+                 r"(?:available|on offer)(?: in)?$", "show menu", msg)
+    msg = re.sub(r"^what (?:dishes|meals|food|options) (?:can|could) (?:we|i) (?:get|order|try|have)$",
+                 "show menu", msg)
+    msg = re.sub(r"\blight (?:meal|food|snack)\b", "light", msg)
+    msg = re.sub(r"^(?:what's|what is) (?:available|on (?:the )?menu)(?: in)?$", "show menu", msg)
+    msg = re.sub(r"\b(?:something|anything) (?:a little |really |very )?(?:with (?:a bit of )?spice|hot and spicy)\b",
+                 "something spicy", msg)
+    msg = re.sub(r"\b(?:really|very|a little) (?=spicy\b)", "", msg)
     msg = re.sub(r"\b(?:that (?:can be |is )?ready|that (?:arrives|comes)|delivered|ready|arriving) "
                  r"(?=(?:within|in|under) \d+\s*min)", "", msg)
     msg = re.sub(r"\b(\d+)\s*min(?:ute)?s? (?:mein|me)(?: aa jaye)?\b", r"in \1 min", msg)

@@ -24,6 +24,7 @@ export type Chat = {
   } | null
   last_order_id: string | null
   tools: string[]
+  suggestions?: string[]
 }
 export type Order = {
   order_id: string
