@@ -55,6 +55,18 @@ def distance_km(lat1, lng1, lat2, lng2):
     )
 
 
+def travel_minutes(km):
+    return ceil(km * 60 / DELIVERY_SPEED_KMPH)
+
+
+def basket_eta(city, rows):
+    # A cart belongs to one restaurant. Simulate concurrent preparation
+    # and a single delivery to the saved city's reference point.
+    origin = CENTRES[city.casefold()]
+    km = distance_km(*origin, rows[0]["lat"], rows[0]["lng"])
+    return max(item["prep_minutes"] for item in rows) + travel_minutes(km)
+
+
 # Search restaurants and return eligible recommendations
 
 @retry_disconnect(read_only=True)
@@ -165,11 +177,7 @@ def search_restaurants(f: SearchFilters) -> list[Match]:
         )
 
         # Calculate total delivery time
-        travel_minutes = ceil(
-            km * 60 / DELIVERY_SPEED_KMPH
-        )
-
-        eta = row["prep_minutes"] + travel_minutes
+        eta = row["prep_minutes"] + travel_minutes(km)
 
         # Reject dishes exceeding requested delivery time
         if f.max_eta is not None and eta > f.max_eta:

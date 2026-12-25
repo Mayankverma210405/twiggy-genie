@@ -1,7 +1,10 @@
 import re
+from time import perf_counter
 from backend.genie.edits import edit_turn
+from backend.genie.phrases import ACK, edit_phrase, exclusions
 
-from backend.genie.intent import parse, preference_summary
+from backend.genie.intent import Intent, parse
+from backend.genie.discovery import CLEAR, MORE, Query, clean, present, query, unsupported_exclusion
 
 
 # Represents a failed MCP tool operation
@@ -16,6 +19,13 @@ class Genie:
 
         # Authenticated MCP client session
         self.session = session
+        self.emit = None
+        self.browse = {}
+        self.offset = 0
+        self.profile = {}
+        self.vocabulary = ()
+        self.usual = None
+        self.cart_size = None
 
         # Customer's default spending limit
         self.budget = budget
@@ -47,17 +57,20 @@ class Genie:
         # Record the tool call for observability
         self.trace.append(name)
 
-        # Execute an actual MCP tool
-        result = await self.session.call_tool(
-            name,
-            args
-        )
-
-        # Reject unsuccessful or malformed responses
-        if result.isError or result.structuredContent is None:
-
-            raise ToolFailure(name)
-
+        started = perf_counter()
+        if self.emit:
+            self.emit({"type": "tool", "name": name, "phase": "start"})
+        ok = False
+        try:
+            result = await self.session.call_tool(name, args)
+            if result.isError or result.structuredContent is None:
+                raise ToolFailure(name)
+            ok = True
+        finally:
+            # Never send arguments, raw results or confirmation IDs to the trace.
+            if self.emit:
+                self.emit({"type": "tool", "name": name, "phase": "end", "ok": ok,
+                           "ms": round(1000 * (perf_counter() - started))})
         return result.structuredContent
 
 
@@ -70,12 +83,28 @@ class Genie:
         )
 
         # Recheck the conversational spending limit
-        if quote["total"] > self.limit:
+        if quote["total"] > min(self.limit, self.browse.get("cap", self.budget)):
 
             return (
                 "This cart exceeds your limit. "
                 "What would you like to change?"
             )
+
+        # A customer can add restrictions while browsing with a full cart.
+        # Recheck an older basket before showing a new approval in that case.
+        diet = self.browse.get("diet")
+        avoid = set(self.browse.get("allergens", []))
+        if ((diet and diet != self.filters.get("diet"))
+                or avoid.difference(self.filters.get("allergens", []))):
+            menu = await self.tool("get_menu", restaurant_id=quote["restaurant_id"])
+            allowed = {d["id"] for d in menu["dishes"]
+                       if not avoid.intersection(d["allergens"])
+                       and (diet not in {"veg", "jain"} or d["veg_type"] == "veg")
+                       and (diet != "eggetarian" or d["veg_type"] in {"veg", "egg"})
+                       and (diet != "jain" or d["jain_friendly"])}
+            if any(item["dish_id"] not in allowed for item in quote["items"]):
+                return ("Your existing cart conflicts with the new dietary restrictions. "
+                        "I won’t place it. Please remove the conflicting item.")
 
         # Build a readable summary for the customer
         lines = ", ".join(
@@ -87,8 +116,9 @@ class Genie:
         # Store the preview for the next conversation turn
         self.pending = quote
 
+        eta = f"Estimated delivery in {quote['eta_minutes']} min (city estimate). " if quote.get("eta_minutes") else ""
         return (
-            f"{quote['restaurant']} — {lines}. "
+            f"{quote['restaurant']} — {lines}. {eta}"
             f"Total ₹{quote['total']}. "
             "Place this order? Reply yes or no."
         )
@@ -101,7 +131,53 @@ class Genie:
 
         try:
 
-            return await self.decide(text)
+            msg = exclusions(clean(text))
+            if re.fullmatch(ACK, msg):
+                if self.pending:
+                    return "Your order is still waiting for approval. Place it? Reply yes or no."
+                if self.options:
+                    return "I haven’t added anything. Which option would you like? Try ‘option 1’ or ask for a different dish."
+                return "What would you like to browse? Try ‘show me the menu’."
+            if msg in {"aur dikhao", "aur options", "aur batao"}:
+                msg = "show more"
+            edit = edit_phrase(msg)
+            if edit:
+                return await self.decide(edit)
+            if unsupported_exclusion(msg) or (msg != "nahi" and re.search(r"\b(?:bina|nahi|nhi)\b", msg)):
+                self.pending, self.options = None, []
+                return ("I can’t verify that restriction from the menu. I can filter listed "
+                        "peanut, tree nut, dairy, egg, soy, gluten and shellfish allergens. "
+                        "I haven’t changed your cart.")
+            if msg in CLEAR:
+                self.pending, self.options = None, []
+                self.browse = {k: v for k, v in self.browse.items() if k in ("allergens", "diet")}
+                self.quantity, self.offset = 1, 0
+                return "Search cleared. Your cart and dietary restrictions are unchanged. What would you like?"
+            if msg in MORE and self.browse.get("max_price") is not None:
+                filters = {k: v for k, v in self.browse.items() if k not in ("cap", "rank")}
+                if not self.options:
+                    filters.pop("dish_name", None)
+                    filters.pop("cuisine", None)
+                request = Query(Intent("search", self.quantity, filters), rank=self.browse.get("rank", ""))
+                return await present(self, request, more=bool(self.options))
+            if self.options and msg in {"1", "2", "3"}:
+                return f"Did you mean 'option {msg}' or 'make it {msg}'?"
+            if msg in {"hi", "hello", "hey", "something nice", "surprise me", "kuch acha"}:
+                self.pending = None
+                return "Would you prefer something spicy, a light meal, or a dessert?"
+            if msg in {"how many", "how many options", "how many are there"} and self.browse.get("max_price") is not None:
+                filters = {k: v for k, v in self.browse.items() if k not in ("cap", "rank")}
+                return await present(self, Query(Intent("search", self.quantity, filters), count=True))
+            # A literal search can replace suggestions, never a confirmed order.
+            request = query(self, msg)
+            if request:
+                return await present(self, request)
+            if re.search(r"\bmy (?:usual|favou?rite)\b", msg):
+                self.pending, self.options = None, []
+                return "Which dish do you mean by your usual? I won’t guess or add anything."
+            if msg.startswith(("make it ", "make that ")) and not self.options and not self.pending:
+                return "Which dish should I change? If it’s already in your cart, type ‘checkout’."
+            return await self.respond(msg if msg != clean(text) else text)
 
         except ToolFailure as exc:
 
@@ -120,6 +196,9 @@ class Genie:
                 "Please check your cart."
             )
 
+
+    async def respond(self, text):
+        return await self.decide(text)
 
     async def decide(self, text):
 
@@ -252,6 +331,9 @@ class Genie:
 
             # Remember the completed order
             self.order_id = order["order_id"]
+            self.browse = {}
+            self.filters = {}
+            self.quantity = 1
 
             self.limit = self.budget
 
@@ -363,91 +445,10 @@ class Genie:
         # Search for food using authenticated MCP tools
         if intent.action == "search":
 
-            # Verify explicit dish and allergen requests first
-            dish = intent.filters.get(
-                "dish_name", ""
-            ).strip().casefold()
-
-            results = None
-            direct_match = False
-
-            if dish and intent.filters.get("allergens"):
-
-                results = await self.tool(
-                    "search_restaurants",
-                    **intent.filters
-                )
-
-                # Only trust an exact eligible catalogue match
-                direct_match = any(
-                    row["dish"]["name"].strip().casefold() == dish
-                    for row in results["matches"]
-                )
-
-            # Use AI when the request still needs interpretation
-            if not direct_match:
-
-                previous = intent.filters.copy()
-
-                intent, message = await self.refine_search(
-                    text,
-                    intent
-                )
-
-                if intent is None:
-                    return message
-
-                # Avoid repeating an identical search
-                if results is None or intent.filters != previous:
-
-                    results = await self.tool(
-                        "search_restaurants",
-                        **intent.filters
-                    )
-
-            matches = results["matches"]
-            self.options = matches[:3]
-            summary = preference_summary(intent)
-            if not self.options:
-                if summary:
-                    return (
-                        f"I found no matches for these filters in your city.\n{summary}\n"
-                        "Would you like to change the price or delivery time?"
-                    )
-                return "No eligible match. Would you like a different dish?"
-
-            self.quantity = intent.quantity
-            self.option_filters = intent.filters.copy()
-
-            self.option_limit = (
-                intent.filters["max_price"]
-                * self.quantity
-            )
-
-            # Generate customer-facing recommendations
-            lines = [
-
-                f"{i}. {self.quantity} × "
-                f"{m['dish']['name']} "
-                f"from {m['restaurant_name']} "
-                f"— ₹{self.quantity * m['dish']['price']}, "
-                f"{m['eta_minutes']} min"
-
-                for i, m in enumerate(
-                    self.options,
-                    1
-                )
-            ]
-
-            if summary:
-                total = len(matches)
-                noun = "restaurant" if total == 1 else "restaurants"
-                heading = f"I found {total} matching {noun}."
-                if total > len(self.options):
-                    heading += f" Here are the top {len(self.options)}."
-                lines = [heading, summary, *lines]
-
-            return "\n".join(lines + ["Which option should I add?"])
+            intent, message = await self.refine_search(text, intent)
+            if intent is None:
+                return message
+            return await present(self, Query(intent))
 
         # Avoid inventing named restaurant matches
         if intent.action == "restaurant_lookup":

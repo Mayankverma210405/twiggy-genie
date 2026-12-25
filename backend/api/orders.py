@@ -1,5 +1,6 @@
 from datetime import datetime
 from uuid import UUID
+from typing import Literal
 
 from fastapi import (
     APIRouter,
@@ -60,6 +61,8 @@ class OrderPreview(BaseModel):
 
     items: list[OrderLine]
 
+    eta_minutes: int
+    location_source: Literal["city_estimate"]
     total: int
 
     requires_second_confirmation: bool

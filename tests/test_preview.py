@@ -39,6 +39,8 @@ class PreviewTests(unittest.TestCase):
         UUID(quote["confirmation_id"])
 
         self.assertEqual(quote["total"], 343)
+        self.assertEqual(quote["eta_minutes"], 31)
+        self.assertEqual(quote["location_source"], "city_estimate")
 
         self.assertFalse(
             quote["requires_second_confirmation"]

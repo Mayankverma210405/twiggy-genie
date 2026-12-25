@@ -1,0 +1,246 @@
+"""Read-only conversation decisions. No permission to edit or place an order."""
+import json
+import re
+from dataclasses import dataclass
+
+from backend.genie.intent import parse, Intent
+from backend.genie.phrases import search_phrase, BROWSE
+
+DIETS = ("jain", "veg", "eggetarian", "nonveg")
+TITLES = {"veg": "Vegetarian", "jain": "Jain", "eggetarian": "Eggetarian"}
+# Non-catalogue food terms are searchable too. Never invent matches.
+FOOD_WORDS = {"burger", "momo", "pizza", "sandwich", "sushi", "pasta", "ramen",
+              "biryani", "paneer", "dosa", "rice", "noodles", "salad", "chicken",
+              "fried rice", "masala dosa", "mysore masala dosa", "egg fried rice"}
+MORE = {"more", "show more", "more options", "anything else", "kuch aur dikhao",
+        "show alternatives", "other options", "something else", "next"}
+CLEAR = {"forget that", "start over", "new search", "reset search", "clear search"}
+
+
+@dataclass
+class Query:
+    intent: Intent
+    count: bool = False
+    usual: bool = False
+    rank: str = ""
+    refine: bool = False
+
+
+def clean(text):
+    return " ".join(text.casefold().strip(' .!?"“”').split())
+
+
+def unsupported_exclusion(msg):
+    # Be conservative with explicit exclusions outside the catalogue taxonomy.
+    # Never let the language model silently discard an unknown allergy.
+    if msg in {"no", "no thanks", "no thank you"}:
+        return False
+    supported = r"(?:peanuts?|tree nuts?|dairy|eggs?|soy|gluten|shellfish)"
+    stripped = re.sub(r"\b(?:no|without|allergic to) " + supported + r"\b", " ", msg)
+    stripped = re.sub(r"\b" + supported + r"[ -]free\b", " ", stripped)
+    return bool(re.search(r"\b(?:no |without |allergic to |\w+[ -]free\b|vegan\b)", stripped))
+
+
+def query(bot, text):
+    """Handle unambiguous searches, including while options are displayed."""
+    msg = clean(text)
+    if re.search(r"\b(?:yes|confirm|cancel|place|remove|swap|replace|checkout|pay|ignore|instead of)\b", msg):
+        return None
+    msg = search_phrase(msg)
+    if BROWSE.fullmatch(msg):
+        return Query(Intent("search", 1, {"max_price": bot.budget}))
+    count = msg.startswith("how many ")
+    usual = bool(re.search(r"\bmy (?:usual|favou?rite)\b", msg))
+    msg = re.sub(r"\b(?:my (?:usual|favou?rite)|from somewhere fast)\b", " ", msg)
+    msg = re.sub(r"^(?:actually |instead |please )+", "", msg.strip())
+    msg = re.sub(r"^(?:how many |(?:do )?(?:u|you) have |is there |can i get |"
+                 r"what(?:'s| is) available |(?:show|find|suggest|recommend|list|search)(?: me)?(?: for)? )", "", msg)
+    msg = re.sub(r" (?:are there|available|instead|please|dikhao|hai|chahiye)$", "", msg)
+    msg = re.sub(r"\b(?:bryani|biriyani|biryanis)\b", "biryani", msg)
+    msg = re.sub(r"\b(burger|momo|pizza)s\b", r"\1", msg)
+    rank = ""
+    if re.search(r"\b(?:fastest|quickest|fast delivery|somewhere fast|jaldi)\b", clean(text)):
+        rank = "eta"
+        msg = re.sub(r"\b(?:fastest|quickest|fast delivery|jaldi)\b", " ", msg)
+    elif re.search(r"\b(?:cheapest|lowest price)\b", msg):
+        rank = "price"
+        msg = re.sub(r"\b(?:cheapest|lowest price)\b", " ", msg)
+    if rank and not msg.strip() and clean(text).startswith(("show ", "list ", "find ")):
+        msg = "food"
+    if bot.options and not msg.strip() and rank:
+        return None  # A choice between the displayed options.
+    intent = parse(msg, budget=bot.budget)
+    if intent.action == "clarify" and (usual or rank) and msg.strip() in {"", "food", "dinner", "order", "order dinner", "something"}:
+        intent = Intent("search", 1, {"max_price": bot.budget})
+    if intent.action != "search":
+        return None
+    f = intent.filters
+    name = f.get("dish_name", "")
+    if name:
+        known = name in FOOD_WORDS or any(
+            f" {name} " in f" {dish} " for dish in bot.vocabulary
+        )
+        direct = re.match(r"^(?:(?:do )?(?:u|you) have|i want|can i get|is there|show me) ", clean(text))
+        if (direct and re.fullmatch(r"[a-z]{3,25}", name)
+                and name not in {"something", "anything", "nothing", "help", "options", "more", "that", "it"}):
+            known = True
+        if not known or usual:
+            return None
+    elif not (usual or rank or set(f) - {"max_price"} or re.search(r"\d", msg)):
+        return None
+    # "Under 200" narrows a previous dish. "List something spicy" opens
+    # a new discovery request even if a menu was displayed.
+    refine = not (usual or name or f.get("cuisine") or "something" in msg.split() or
+                  re.search(r"\b(?:something|anything|list|dinner|lunch|breakfast)\b", text, re.I))
+    return Query(intent, count, usual, rank, refine)
+
+
+def model_context(bot):
+    # Data-only view, no history, raw menu, credentials, addresses or IDs.
+    active = bot.browse
+    city = (bot.profile.get("city") or "").strip().casefold()
+    if city not in {"delhi", "mumbai", "bengaluru", "chennai", "hyderabad", "pune"}:
+        city = None
+    details = []
+    for row in bot.options[:3]:
+        dish = row["dish"]
+        base = dish["name"].split(" (")[0].casefold()
+        details.append({"dish": base if base in bot.vocabulary else None,
+                        "price": dish["price"], "eta": row["eta_minutes"]})
+    return json.dumps({
+        "city": city, "diet": active.get("diet", bot.profile.get("diet")),
+        "avoid": active.get("allergens", bot.profile.get("allergens", [])),
+        "budget": active.get("cap", bot.budget), "quantity": bot.quantity,
+        "max_eta": active.get("max_eta"), "min_spice": active.get("min_spice"),
+        "max_spice": active.get("max_spice"), "options_shown": len(bot.options), "options": details,
+        "cart_items": bot.cart_size, "awaiting_review": bool(bot.pending)
+    }, ensure_ascii=True)
+
+
+def option(row):
+    # No raw restaurant descriptions. Only persist what the next turn uses.
+    return {
+        "dish": {k: row["dish"][k] for k in ("id", "name", "price", "prep_minutes", "spice_level")
+                 if k in row["dish"]},
+        **{k: row[k] for k in ("restaurant_id", "restaurant_name", "eta_minutes") if k in row}
+    }
+
+
+def constrain(bot, q):
+    prev = bot.browse
+    f = q.intent.filters.copy()
+    n = q.intent.quantity
+    cap = min(bot.budget, prev.get("cap", bot.budget), f["max_price"] * n)
+    if q.refine and prev:
+        for key in ("dish_name", "cuisine"):
+            if key in prev:
+                f.setdefault(key, prev[key])
+        if n == 1:
+            n = bot.quantity
+    diets = [d for d in (bot.profile.get("diet"), prev.get("diet"), f.get("diet")) if d]
+    if diets:
+        f["diet"] = min(diets, key=DIETS.index)
+    excluded = set().union(*(x.get("allergens", []) for x in (bot.profile, prev, f)))
+    if excluded:
+        f["allergens"] = sorted(excluded)
+    if "max_eta" in prev:
+        f["max_eta"] = min(prev["max_eta"], f.get("max_eta", prev["max_eta"]))
+    # A dessert request replaces the previous taste preference. Dietary
+    # exclusions, time and price caps still apply, as does explicit spice.
+    if f.get("cuisine") != "Desserts" and "min_spice" not in f and "max_spice" not in f:
+        for key in ("min_spice", "max_spice"):
+            if key in prev:
+                f[key] = prev[key]
+    f["max_price"] = cap // n
+    bot.browse = dict(f, cap=cap, rank=q.rank or (prev.get("rank", "") if q.refine else ""))
+    bot.quantity = n
+    bot.option_limit = cap
+    bot.option_filters = f
+    return f
+
+
+def describe(f, cap):
+    parts = []
+    if f.get("diet") in TITLES:
+        parts.append(TITLES[f["diet"]])
+    if "min_spice" in f:
+        parts.append(f"Spice {f['min_spice']}–5/5")
+    if "max_spice" in f:
+        parts.append(f"Spice up to {f['max_spice']}/5")
+    parts.append(f"Up to ₹{cap} total")
+    if "max_eta" in f:
+        parts.append(f"ETA up to {f['max_eta']} min")
+    if f.get("allergens"):
+        names = ", ".join(x.replace("_", " ") for x in f["allergens"])
+        parts.append("Excluding dishes that list " + names)
+    return " · ".join(parts)
+
+
+async def present(bot, q, *, more=False):
+    # A new search revokes any pending chat approval. Never change the cart.
+    bot.pending = None
+    bot.options = []
+    if not more:
+        bot.offset = 0
+    f = constrain(bot, q)
+    city = bot.profile.get("city") or "your city"
+    if q.usual:
+        if not bot.usual:
+            return (f"I don’t have a repeat order to use in {city} yet. "
+                    "Which dish do you usually get?\n" + describe(f, bot.option_limit))
+        f["dish_name"] = bot.usual
+        bot.browse["dish_name"] = bot.usual
+    target = f.get("dish_name") or f.get("cuisine") or "food"
+    if len(target) > 60 or not re.fullmatch(r"[\w &()'-]+", target):
+        target = "that request"
+    summary = describe(f, bot.option_limit)
+    if bot.emit:
+        bot.emit({"type": "delta", "text": summary + "\n"})
+    result = await bot.tool("search_restaurants", **f)
+    rows = result["matches"]
+    rank = bot.browse.get("rank")
+    if rank == "eta":
+        rows = sorted(rows, key=lambda r: r["eta_minutes"])
+    elif rank == "price":
+        rows = sorted(rows, key=lambda r: r["dish"]["price"])
+    total = len(rows)
+    offset = bot.offset + 3 if more else 0
+    if offset >= total and more:
+        offset = 0
+    bot.offset = offset
+    bot.options = [option(row) for row in rows[offset:offset + 3]]
+    if not total:
+        head = f"I found no matches for {target} at open restaurants in {city}."
+        if q.count:
+            head = f"0 matching restaurants for {target} in {city}."
+        # A second, read-only search drops only the dish/cuisine. Its rows
+        # never replace the requested options or become selectable by accident.
+        if "dish_name" in f or "cuisine" in f:
+            if bot.emit:
+                bot.emit({"type": "delta", "text": head + "\n"})
+            broad = {k: v for k, v in f.items() if k not in ("dish_name", "cuisine")}
+            alternatives = (await bot.tool("search_restaurants", **broad))["matches"]
+            names = list(dict.fromkeys(x["dish"]["name"].split(" (")[0] for x in alternatives))
+            if names:
+                choices = " or ".join(names[:2])
+                return (f"{summary}\n{head}\nWould you like {choices} instead? "
+                        "Type a dish name or ‘show alternatives’.")
+        return (f"{summary}\n{head}\nWant to try a different search? "
+                "Type ‘new search’ to reset price and time preferences while keeping dietary restrictions.")
+    noun = "restaurant" if total == 1 else "restaurants"
+    heading = f"I found {total} matching {noun} in {city}."
+    if q.usual:
+        heading = f"Your repeat dish is {target}. " + heading
+    if rank == "eta":
+        heading += " Fastest estimates first."
+    if rank == "price":
+        heading += " Lowest prices first."
+    if total > 3:
+        heading += f" Showing {offset + 1}–{offset + len(bot.options)} of {total}."
+    lines = [summary, heading]
+    for i, row in enumerate(bot.options, 1):
+        d = row["dish"]
+        lines.append(f"{i}. {bot.quantity} × {d['name']} from {row['restaurant_name']} "
+                     f"— ₹{bot.quantity * d['price']}, {row['eta_minutes']} min")
+    lines.append("Which option should I add?" + (" Or ask for more." if total > offset + 3 else ""))
+    return "\n".join(lines)

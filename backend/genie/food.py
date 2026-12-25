@@ -53,6 +53,10 @@ class Food(BaseModel, extra="forbid", strict=True):
 
 PROMPT = """
 Extract one food search in English or Hinglish.
+Availability questions and requests to list dishes are searches.
+A named dish is optional when filters are clear. Never fill in missing items
+from memory. Return only constraints stated in this message.
+Turn "do you have X" into a search for X even if X may be unavailable.
 Correct spelling mistakes.
 
 Use a singular English dish name.

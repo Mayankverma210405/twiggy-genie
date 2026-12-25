@@ -3,6 +3,7 @@ import json
 from psycopg.rows import dict_row
 
 from backend.database.connection import get_connection
+from backend.services.search import basket_eta
 from backend.services.cart_edit import CartError, validate_basket
 
 
@@ -48,6 +49,9 @@ def locked_quote(cur, uid, expected_version=None):
             d.id,
             d.name,
             d.price,
+            d.prep_minutes,
+            r.lat,
+            r.lng,
             d.restaurant_id,
             d.veg_type,
             d.jain_friendly,
@@ -109,6 +113,8 @@ def locked_quote(cur, uid, expected_version=None):
             }
             for dish in rows
         ],
+        "eta_minutes": basket_eta(user["city"], rows),
+        "location_source": "city_estimate",
         "total": total,
         "requires_second_confirmation": total > 2000
     }

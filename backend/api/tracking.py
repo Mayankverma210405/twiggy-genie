@@ -1,3 +1,7 @@
+import asyncio
+from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
+from backend.api.events import event, stream
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -129,3 +133,36 @@ def cancel(
         body.order_id,
         response
     )
+
+
+@router.get("/{order_id}/events", response_class=StreamingResponse)
+async def order_events(order_id: UUID, response: Response, user=Depends(current_user)):
+    async def snapshot():
+        raw = await run_in_threadpool(run_action, track_order, user, order_id, response)
+        return OrderStatus.model_validate(raw).model_dump(mode="json")
+
+    # Verify ownership first so an unknown or foreign order returns HTTP 404.
+    initial = await snapshot()
+
+    async def updates():
+        current = initial
+        last = None
+        # Short streams allow re-authentication and work on bounded runtimes.
+        # No connection is checked out between reads.
+        for tick in range(7):
+            if tick:
+                await asyncio.sleep(3)
+                try:
+                    current = await snapshot()
+                except HTTPException:
+                    yield event({"type": "error"})
+                    return
+            if current["status"] != last:
+                last = current["status"]
+                yield event({"type": "order", "order": current})
+                if last in {"CANCELLED", "DELIVERED"}:
+                    return
+            elif tick % 3 == 0:
+                yield ": keep-alive\n\n"
+
+    return stream(updates())

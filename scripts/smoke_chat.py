@@ -101,6 +101,8 @@ async def main():
         preview = await turn(a, 2, "option 1")
 
         assert preview["awaiting_confirmation"]
+        assert preview["review"]["eta_minutes"] == 17
+        assert "confirmation_id" not in str(preview["review"])
 
         # Verify database-backed conversation recovery
         saved = await api.get("/api/chat", headers=a)

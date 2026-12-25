@@ -69,7 +69,8 @@ class FoodTests(IsolatedAsyncioTestCase):
             side_effect=httpx.ReadTimeout("simulated")
         ) as model:
 
-            await bot.reply("bhai do dosa chahiye")
+            # Use phrasing outside the deterministic Hinglish grammar.
+            await bot.reply("bhai dosa jaisa kuch recommend karoge")
 
             model.assert_awaited_once()
 

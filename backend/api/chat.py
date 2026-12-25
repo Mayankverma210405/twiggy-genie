@@ -1,5 +1,7 @@
 import asyncio
+from functools import partial
 import logging
+import re
 import os
 
 import httpx
@@ -23,8 +25,12 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from backend.api.auth import current_user
+from backend.api.events import event, stream
+from fastapi.responses import StreamingResponse
 
 from backend.genie.engine import Genie
+from backend.genie.preferences import menu_terms, usual_dish
+from backend.services.cart import view_cart
 from backend.genie.language import LanguageGenie
 from backend.genie.state import load, save
 
@@ -39,6 +45,8 @@ router = APIRouter(
 
 # Only persist approved conversation fields
 FIELDS = (
+    "browse",
+    "offset",
     "options",
     "quantity",
     "option_limit",
@@ -69,6 +77,23 @@ class Message(
     )
 
 
+class ReviewItem(BaseModel):
+    name: str
+    price: int
+    quantity: int
+
+
+class Review(BaseModel):
+    restaurant: str
+    city: str
+    address: str | None
+    items: list[ReviewItem]
+    # Sessions saved before checkout ETA was introduced can still resume.
+    eta_minutes: int | None = None
+    total: int
+    requires_second_confirmation: bool
+
+
 # Public response returned to the frontend
 class Reply(BaseModel):
 
@@ -79,6 +104,7 @@ class Reply(BaseModel):
     tools: list[str]
 
     awaiting_confirmation: bool
+    review: Review | None = None
 
     last_order_id: str | None
 
@@ -97,6 +123,7 @@ def public(version, state):
         reply=state.get("reply", default),
         tools=state.get("tools", []),
         awaiting_confirmation=bool(state.get("pending")),
+        review=Review.model_validate(state["pending"]) if state.get("pending") else None,
         last_order_id=state.get("order_id")
     )
 
@@ -114,7 +141,7 @@ def resume(
 
 
 # Execute one conversation turn
-async def run_turn(auth, budget, state, text):
+async def run_turn(auth, user, state, text, emit=None):
 
     # Communicate with our MCP server internally
     async with httpx.AsyncClient(
@@ -139,8 +166,14 @@ async def run_turn(auth, budget, state, text):
                     else Genie
                 )
 
-                bot = agent(session, budget)
-
+                bot = agent(session, user["budget"])
+                bot.emit = emit
+                bot.profile = {k: user[k] for k in ("city", "diet", "allergens")}
+                if agent is LanguageGenie:
+                    bot.cart_lookup = partial(view_cart, user["user_id"])
+                bot.vocabulary = await run_in_threadpool(menu_terms)
+                if re.search(r"\bmy (?:usual|favou?rite)\b", text, re.I):
+                    bot.usual = await run_in_threadpool(usual_dish, user["user_id"])
                 # Restore previous conversation state
                 for key in FIELDS:
 
@@ -158,6 +191,8 @@ async def run_turn(auth, budget, state, text):
                 }
 
                 result.update(
+                    # Internal evaluation metadata, never accepted from the client.
+                    interpreter="rules" if agent is Genie else "model_enabled",
                     reply=reply,
                     tools=bot.trace
                 )
@@ -176,6 +211,12 @@ async def chat(
 
     response.headers["Cache-Control"] = "no-store"
 
+    reserved = await reserve(body, request, user)
+    return await complete(body, user, reserved)
+
+
+async def reserve(body, request, user):
+    # Reject bad credentials and stale versions before HTTP stream headers.
     auth = request.headers.getlist("authorization")
 
     if len(auth) != 1:
@@ -190,15 +231,22 @@ async def chat(
         body.version
     )
 
+    return auth[0], version, state
+
+
+async def complete(body, user, reserved, emit=None):
+    auth, version, state = reserved
+    uid = user["user_id"]
     try:
 
         async with asyncio.timeout(45):
 
             result = await run_turn(
-                auth[0],
-                user["budget"],
+                auth,
+                user,
                 state,
-                body.message
+                body.message,
+                emit
             )
 
     except Exception as exc:
@@ -231,3 +279,54 @@ async def chat(
     )
 
     return public(version, result)
+
+
+# Hold strong references to in-flight work. A browser disconnect must not
+# trigger another write or drop the task in the middle of saving a turn.
+_active_turns = set()
+
+
+@router.post("/stream", response_class=StreamingResponse)
+async def chat_stream(body: Message, request: Request, user=Depends(current_user)):
+    reserved = await reserve(body, request, user)
+    queue = asyncio.Queue()
+    prefix = ""
+
+    def emit(data):
+        nonlocal prefix
+        if data["type"] == "delta":
+            prefix += data["text"]
+        queue.put_nowait(data)
+
+    async def produce():
+        try:
+            reply = await complete(body, user, reserved, emit)
+            # A failed search can replace a provisional filter summary.
+            if not reply.reply.startswith(prefix):
+                emit({"type": "reset"})
+                remainder = reply.reply
+            else:
+                remainder = reply.reply[len(prefix):]
+            for line in remainder.splitlines(keepends=True):
+                emit({"type": "delta", "text": line})
+            emit({"type": "done", "chat": reply.model_dump(mode="json")})
+        except Exception as exc:
+            logging.getLogger("uvicorn.error").error("Chat stream failed: %s", type(exc).__name__)
+            emit({"type": "error"})
+
+    async def events():
+        yield ": connected\n\n"
+        while True:
+            try:
+                data = await asyncio.wait_for(queue.get(), timeout=8)
+            except TimeoutError:
+                yield ": keep-alive\n\n"
+                continue
+            yield event(data)
+            if data["type"] in {"done", "error"}:
+                return
+
+    task = asyncio.create_task(produce())
+    _active_turns.add(task)
+    task.add_done_callback(_active_turns.discard)
+    return stream(events())

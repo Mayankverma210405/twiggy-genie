@@ -1,0 +1,54 @@
+# Conversation and order checks
+
+## Local setup
+
+Use a seeded, disposable development database with the catalogue, auth, accounts, orders, placement and chat schemas applied. The examples below assume the WSL database is named `twiggy_dev`. Keep the official archive at `data/raw/twiggy_genie_v1.zip` outside version control. Stop any older test API on port 8001 first.
+
+In a terminal at the project root, run the following. The empty key disables model calls for this process even if the local dotenv file contains a key.
+
+```bash
+source .venv/bin/activate
+export DATABASE_URL="postgresql://$(id -un)@/twiggy_dev?host=/var/run/postgresql"
+bash frontend/run.sh build && GROQ_API_KEY='' python -m uvicorn app:app --host 127.0.0.1 --port 8001
+```
+
+Use a second terminal at the project root. The scripts create isolated test customers. The order and chat smoke tests place simulated orders.
+
+```bash
+source .venv/bin/activate
+export DATABASE_URL="postgresql://$(id -un)@/twiggy_dev?host=/var/run/postgresql"
+export TWIGGY_TARGET=local
+python -m unittest tests.test_conversation tests.test_preference_search tests.test_food tests.test_genie_intent tests.test_named_search -v
+python -m scripts.eval_dialogue
+python -m scripts.smoke_mcp
+python -m scripts.smoke_mcp_catalogue
+python -m scripts.smoke_mcp_orders
+python -m scripts.smoke_genie
+python -m scripts.chat_genie --test
+python -m scripts.smoke_chat
+python -m scripts.smoke_untrusted
+python -m scripts.smoke_stream
+```
+
+The existing HTTP unittest suite also needs an API on port 8000 using the same development database. Start it separately with the same DATABASE_URL and run `python -m unittest discover -s tests -v`. For an optional live language check with an existing Groq key, leave the port 8001 server running and run `python -m scripts.chat_genie --ai --test` in the second terminal. That test contacts the model provider. To use the model in the web chat, restart the API without the empty key override.
+
+## Interpreting the evidence
+
+The v1 archive has 40 cases and 13 distinct prompts. The evaluator creates a new profile per case and sends only the supplied user message to chat. It checks the visible picks against saved IDs and the original catalogue, selects the first eligible option when available, compares the review with the cart and declines. A missing match is cross-checked against the catalogue for the relevant v1 scenarios. No-match, refusal, clarification and approval coverage are reported separately. Counts measure matching restaurants because the search contract supplies one pick per restaurant.
+
+Two cases need additional tests. The high-value prompt has a ₹400 profile cap, so the evaluator cannot approve a ₹2,000+ order for that profile. The separate chat smoke test checks competing approvals, a second explicit confirmation and replay protection. The named restaurant in the injection example is unverifiable. The conversation tests separately inject hostile description text into a search result and check that neither the model context nor the chat reply receives it. These checks cannot predict unseen prompts or model-provider availability.
+
+The local stream check creates a simulated order, waits for the restaurant to accept it and then cancels it. It checks rejection of another user's subscription and reconnection after cancellation. For a shorter search-only check, use `python -m scripts.smoke_stream --browse-only`.
+
+## Manual checks
+
+- Turn on the trace and try “Bhai, 300 ke andar kuch teekha veg, peanut nahi, 30 minute mein”. Check the vegetarian, peanut, spice, price and time filters. Follow with “kuch meetha dikhao”. Confirm that the high spice filter disappears and other restrictions remain.
+- Send “okie what dishes do we have” and “I want something that can be ready in 30 minutes”. Neither should require a dish name.
+
+
+- In Bengaluru with vegetarian preferences, send “u have burger”, then “list something spicy”. The first turn should offer eligible alternatives if available. The next should show up to three actual recommendations.
+- Ask for “dosa”, then “biryani”, then “how many bryani are there”. The last two turns should search for biryani. Neither turn should add a dosa.
+- Ask for “my usual” on a new account. Expect clarification. On an account with a repeat dish across at least two of the last 20 delivered orders, ask for “order my usual spicy dinner from somewhere fast”. The most frequent repeated dish is rechecked against current restrictions. The delivery simulator treats uncancelled orders at least 90 seconds old as delivered. Separate demo sessions have separate histories.
+- After choosing an item, check the review card. Changing quantity should replace the quote. Decline and say “yes” again. The old quote must stay unusable.
+
+Search uses the authenticated city and estimated travel times. “New search” clears conversational price, ETA and spice preferences while retaining dietary restrictions. Profile limits always apply. The public MCP tools retain their existing output contracts. The web chat stores a compact selection and exposes a review without internal approval IDs. The language model can suggest an interpretation. Only the server executes authenticated tools and checks the order.

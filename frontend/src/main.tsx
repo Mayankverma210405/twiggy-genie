@@ -26,6 +26,9 @@ import '@fontsource-variable/fraunces'
 import '@fontsource-variable/fraunces/wght-italic.css'
 import {
   api,
+  feed,
+  chatTurn,
+  type ToolStep,
   demo,
   diets,
   labels,
@@ -43,10 +46,46 @@ import './style.css'
 const defaultCart: Cart = { items: [], total: 0 }
 const suggestions = [
   ['Crispy dosa', 'Mysore Masala Dosa without gluten'],
-  ['Spicy biryani', 'Spicy biryani'],
+  ['Something spicy', 'List something spicy'],
   ['Chinese food', 'Chinese food'],
 ]
-type Entry = { question?: string; answer?: Chat }
+type Entry = { question?: string; answer?: Chat; steps?: ToolStep[] }
+
+const stageText: Record<string, string> = {
+  PLACED: 'Waiting for the restaurant',
+  ACCEPTED: 'The restaurant accepted your order',
+  PREPARING: 'The kitchen is preparing your food',
+  OUT_FOR_DELIVERY: 'Your food is on the way',
+  DELIVERED: 'Your food has arrived',
+  CANCELLED: 'Your order was cancelled',
+}
+const toolLabels: Record<string, string> = {
+  search_restaurants: 'Checking menus',
+  get_menu: 'Reading the menu',
+  view_cart: 'Checking your cart',
+  add_to_cart: 'Updating your cart',
+  preview_order: 'Checking the total',
+  place_order: 'Checking approval',
+  track_order: 'Checking delivery',
+  cancel_order: 'Checking cancellation',
+}
+function Trace({ steps }: { steps: ToolStep[] }) {
+  return (
+    <div className="call-list">
+      {steps.map((step, i) => (
+        <code key={i}>
+          {step.name}{' '}
+          <span>
+            {step.phase === 'start'
+              ? 'Running'
+              : (step.ok ? 'Done' : 'Failed') + ' · ' + step.ms + ' ms'}
+          </span>
+        </code>
+      ))}
+    </div>
+  )
+}
+
 type Session = { token: string; name: string; isGuest: boolean }
 const key = 'twiggy-session'
 function restore(): Session | null {
@@ -55,6 +94,40 @@ function restore(): Session | null {
   } catch {
     return null
   }
+}
+
+function OrderReview({ quote, second }: { quote: NonNullable<Chat['review']>; second: boolean }) {
+  return (
+    <section className="order-review" aria-label="Review your order">
+      <small>
+        <ReceiptText size={16} /> {second ? 'Final confirmation' : 'Review your order'}
+      </small>
+      <strong>{quote.restaurant}</strong>
+      {quote.items.map((item, i) => (
+        <div className="review-line" key={i}>
+          <span>
+            {item.quantity} × {item.name}
+          </span>
+          <span>{money(item.price)} each</span>
+        </div>
+      ))}
+      <div className="review-destination">
+        <MapPin size={15} /> {quote.address || 'Demo delivery'} · {quote.city}
+      </div>
+      {quote.eta_minutes != null && (
+        <span>Estimated delivery in {quote.eta_minutes} min · City estimate</span>
+      )}
+      <strong>Total {money(quote.total)}</strong>
+      <div>Simulated order · No real charge</div>
+      {quote.requires_second_confirmation && (
+        <b>
+          {second
+            ? 'Confirm once more to place this order.'
+            : 'Orders over ₹2,000 need two confirmations.'}
+        </b>
+      )}
+    </section>
+  )
 }
 
 function App() {
@@ -69,6 +142,9 @@ function App() {
   const [problem, setProblem] = useState('')
   const [input, setInput] = useState('')
   const [showTrace, setShowTrace] = useState(false)
+  const [partial, setPartial] = useState('')
+  const [steps, setSteps] = useState<ToolStep[]>([])
+  const running = steps.find((step) => step.phase === 'start')
   const [order, setOrder] = useState<Order | null>(null)
   const [trackingError, setTrackingError] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
@@ -135,7 +211,7 @@ function App() {
   }, [])
   useEffect(() => {
     scroll.current?.scrollTo({ top: scroll.current.scrollHeight })
-  }, [entries, busy, problem])
+  }, [entries, busy, problem, partial, steps, activeOrder?.status])
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') setDrawer(false)
@@ -143,31 +219,54 @@ function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-  // Stop polling at a terminal status and on sign-out.
+  const finished = !!activeOrder && ['DELIVERED', 'CANCELLED'].includes(activeOrder.status)
   useEffect(() => {
-    if (!oid || !token) return
-    let stopped = false
+    if (!oid || !token || finished) return
+    const controller = new AbortController()
+    const { signal } = controller
     let timer: number
-    async function poll() {
-      let delay = 5000
-      try {
-        const next = await api<Order>('orders/' + oid, token)
-        if (stopped) return
-        setOrder(next)
-        setTrackingError(false)
-        if (['DELIVERED', 'CANCELLED'].includes(next.status)) return
-      } catch {
-        if (!stopped) setTrackingError(true)
-        delay = 12000
-      }
-      if (!stopped) timer = window.setTimeout(poll, delay)
+    const path = 'orders/' + oid
+    let ended = false
+    function accept(next: Order) {
+      if (signal.aborted || next.order_id !== oid) return
+      ended = ['DELIVERED', 'CANCELLED'].includes(next.status)
+      setOrder((old) => (old?.order_id === oid && old.status === 'CANCELLED' ? old : next))
+      setTrackingError(false)
     }
-    void poll()
+    async function watch() {
+      let delay = 500
+      let received = false
+      try {
+        await feed(
+          path + '/events',
+          token,
+          AbortSignal.any([signal, AbortSignal.timeout(35000)]),
+          (item) => {
+            if (item.type === 'order') {
+              received = true
+              accept(item.order)
+            }
+          },
+        )
+        if (!received) throw new Error('Missing order snapshot')
+      } catch {
+        if (signal.aborted) return
+        delay = 5000
+        try {
+          accept(await api<Order>(path, token))
+        } catch {
+          if (!signal.aborted) setTrackingError(true)
+          delay = 12000
+        }
+      }
+      if (!signal.aborted && !ended) timer = window.setTimeout(watch, delay)
+    }
+    void watch()
     return () => {
-      stopped = true
+      controller.abort()
       clearTimeout(timer)
     }
-  }, [oid, token, order?.status === 'CANCELLED'])
+  }, [oid, token, finished])
   async function cancel() {
     if (!activeOrder || busy || !window.confirm('Cancel this order?')) return
     setBusy(true)
@@ -198,14 +297,26 @@ function App() {
         setSession(guest)
         sessionStorage.setItem(key, JSON.stringify(guest))
       }
-      const next = await api<Chat>('chat', auth, { message: text, version: turn?.version ?? 0 })
+      const { chat: next, steps: trace } = await chatTurn(
+        auth,
+        text,
+        turn?.version ?? 0,
+        (text, calls) => {
+          setPartial(text)
+          setSteps(calls)
+        },
+      )
+      setPartial('')
+      setSteps([])
       setTurn(next)
-      setEntries((prev) => [...prev.slice(0, -1), { question: text, answer: next }])
+      setEntries((prev) => [...prev.slice(0, -1), { question: text, answer: next, steps: trace }])
       setCart(await api<Cart>('cart', auth))
     } catch (e) {
       fail(e)
     } finally {
       setBusy(false)
+      setPartial('')
+      setSteps([])
       locked.current = false
     }
   }
@@ -285,7 +396,7 @@ function App() {
                 </div>
               </div>
             )}
-            {entries.map(({ question, answer }, i) => {
+            {entries.map(({ question, answer, steps: trace }, i) => {
               const latest = i === entries.length - 1
               return (
                 <div className="entry" key={i}>
@@ -294,27 +405,36 @@ function App() {
                     <div className="answer">
                       <img src="/genie.svg" alt="Genie" />
                       <div>
-                        {answer.reply.split('\n').map((line, k) => {
-                          const number = latest && !pending && line.match(/^([1-3])\.\s/)
-                          return number ? (
-                            <button
-                              key={k}
-                              className="result"
-                              disabled={disabled}
-                              onClick={() => send('option ' + number[1])}
-                            >
-                              {line}
-                              <ArrowUpRight />
-                            </button>
-                          ) : (
-                            <div key={k}>{line}</div>
-                          )
-                        })}
-                        {showTrace && (
-                          <code>
-                            {answer.tools.length ? answer.tools.join(' → ') : 'No MCP tools called'}
-                          </code>
+                        {latest && pending && answer.review ? (
+                          <OrderReview quote={answer.review} second={!!second} />
+                        ) : (
+                          answer.reply.split('\n').map((line, k) => {
+                            const number = latest && !pending && line.match(/^([1-3])\.\s/)
+                            return number ? (
+                              <button
+                                key={k}
+                                className="result"
+                                disabled={disabled}
+                                onClick={() => send('option ' + number[1])}
+                              >
+                                {line}
+                                <ArrowUpRight />
+                              </button>
+                            ) : (
+                              <div key={k}>{line}</div>
+                            )
+                          })
                         )}
+                        {showTrace &&
+                          (trace?.length ? (
+                            <Trace steps={trace} />
+                          ) : (
+                            <code>
+                              {answer.tools.length
+                                ? answer.tools.join(' → ')
+                                : 'No MCP tools called'}
+                            </code>
+                          ))}
                         {latest && pending && (
                           <div className="wrap approval">
                             <button
@@ -323,7 +443,11 @@ function App() {
                               onClick={() => send('yes')}
                             >
                               <Check />
-                              {second ? 'Confirm again' : 'Yes, place order'}
+                              {second
+                                ? 'Confirm again'
+                                : answer.review?.requires_second_confirmation
+                                  ? 'Confirm first step'
+                                  : 'Yes, place order'}
                             </button>
                             <button
                               className="outline"
@@ -341,9 +465,24 @@ function App() {
               )
             })}
             {busy && (
-              <div className="working">
-                <span />
-                Genie is working…
+              <div className="in-flight">
+                {partial && <div className="progress-copy">{partial}</div>}
+                <div className="working">
+                  <span />
+                  {running ? toolLabels[running.name] || 'Running a tool' : 'Genie is working…'}
+                </div>
+                {showTrace && steps.length > 0 && <Trace steps={steps} />}
+              </div>
+            )}
+            {activeOrder && (
+              <div className="delivery-note" role="status">
+                <Truck size={18} />
+                <div>
+                  <strong>{stageText[activeOrder.status]}</strong>
+                  <small>
+                    {activeOrder.restaurant} · {money(activeOrder.total)} · Simulated delivery
+                  </small>
+                </div>
               </div>
             )}
             {problem && (
