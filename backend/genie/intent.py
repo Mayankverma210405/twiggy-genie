@@ -125,6 +125,17 @@ def parse(
 
     cap = budget
 
+    # Spoken limits must also survive a fallback to model extraction.
+    # A stated budget is inclusive. "Under" retains its strict meaning.
+    s = re.sub(r"\b(?:half (?:an? )?hour|aadhe ghante(?: mein| me)?)\b", "30 minutes", s)
+    s = re.sub(r"\b(?:i have|i've got|we have|my budget is|budget(?: of| is)?) "
+               r"(?:(?:₹|rs\.? *) *(\d+)\b|(\d+) (?:rupees?|rs)\b)",
+               lambda m: "up to " + (m[1] or m[2]), s)
+    s = re.sub(r"\b(under|below|up to|within|at most) (?:rs\.? *|₹ *)?(\d+) (?:rupees?|rs)\b",
+               r"\1 \2", s)
+    s = re.sub(r"\b(under|below|up to|within|at most) rs\.? *(\d+)\b", r"\1 \2", s)
+    s = re.sub(r"(\d) and (?=(?:(?:in|within|under) )?\d+\s*min(?:ute)?s?\b)", r"\1 ", s)
+
     # Extract the customer's spending limit
     price = re.search(
         r"\b(under|below|up to|within|at most)\s*₹?\s*(\d+)\b(?!\s*min)",

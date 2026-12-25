@@ -29,6 +29,10 @@ def exclusions(msg):
 
 
 def search_phrase(msg):
+    # Retain decimal points and every restriction across sentence boundaries.
+    msg = re.sub(r"(?<!\brs)\.(?=\s)", " ", msg)
+    msg = re.sub(r"\bdikhao\b", " ", msg) if not BROWSE.fullmatch(msg) else msg
+    msg = " ".join(msg.split())
     # This normalization is only used by the search router.
     msg = msg.replace("’", "'")
     msg = re.sub("^" + ACK + r"[, ]+", "", msg)

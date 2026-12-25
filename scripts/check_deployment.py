@@ -10,7 +10,11 @@ import httpx
 from scripts.verify_inspector import TARGETS
 
 
-def check_bundle(client):
+def check_bundle(client, revision=None):
+    if revision:
+        current = client.get("/health").raise_for_status().json().get("revision")
+        if current != revision:
+            return f"Expected revision {revision}, found {current or 'no revision'}"
     paths = client.get("/openapi.json").raise_for_status().json()["paths"]
     for path in ("/api/chat/stream", "/api/orders/{order_id}/events", "/api/orders", "/api/orders/events"):
         if path not in paths:
@@ -30,13 +34,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", choices=TARGETS, default="local")
     parser.add_argument("--wait", type=int, default=0, help="Seconds to wait for the release")
+    parser.add_argument("--revision", help="Require a specific 12-character Git revision")
     args = parser.parse_args()
+    if args.revision and not re.fullmatch(r"[0-9a-f]{12}", args.revision):
+        parser.error("Expected 12 lowercase hex digits")
     deadline = time.monotonic() + args.wait
     with httpx.Client(base_url=TARGETS[args.target], timeout=15, trust_env=False,
                       headers={"Cache-Control": "no-cache"}) as client:
         while True:
             try:
-                reason = check_bundle(client)
+                reason = check_bundle(client, args.revision)
             except httpx.HTTPStatusError as exc:
                 reason = f"HTTP {exc.response.status_code} on {exc.request.url.path}"
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:

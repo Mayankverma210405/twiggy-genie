@@ -7,9 +7,10 @@ if (( $# > 1 )) || [[ $# == 1 && "$1" != --simulate-orders ]]; then
   exit 2
 fi
 python_path=$(python -c 'import sys; print(sys.executable)')
-"$python_path" -m scripts.check_deployment --target production --wait 180
+"$python_path" -m scripts.check_deployment --target production --wait 180 --revision "$(git rev-parse HEAD | cut -c1-12)"
 "$python_path" -m scripts.smoke_followups --target production
 "$python_path" -m scripts.smoke_menu --target production
+"$python_path" -m scripts.smoke_limits --target production
 "$python_path" -m scripts.smoke_history --target production "$@"
 
 # Prefer the Linux Node runtime already cached by frontend/run.sh in WSL.

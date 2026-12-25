@@ -124,6 +124,11 @@ def explain_page(bot):
     start, end = bot.offset + 1, bot.offset + len(bot.options)
     noun = "restaurant matches" if total == 1 else "restaurants match"
     bot.suggestions = page_buttons(bot) + ["Show options"]
-    return (f"{total} {noun} your filters. I’m showing {start}–{end}, one dish per restaurant. "
-            + (f"There are {total-end} more. Say ‘show more’ or choose by name." if end < total else
-               "That’s the last page. You can choose by name or change the search."))
+    more = total - end
+    if more:
+        count = "There’s 1 more" if more == 1 else f"There are {more} more"
+        hint = f"{count}. Say ‘show more’ or choose by name."
+    else:
+        hint = "That’s the last page. You can choose by name or change the search."
+    visible = str(start) if start == end else f"{start}–{end}"
+    return f"{total} {noun} your filters. I’m showing {visible}, one dish per restaurant. {hint}"

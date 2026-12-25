@@ -4,6 +4,12 @@ Order simulated food in six Indian cities through a browser or a Model Context P
 
 [Open the app](https://twiggy-genie-omega-gules.vercel.app) · [REST API](https://twiggy-genie-omega-gules.vercel.app/docs) · [Architecture](ARCHITECTURE.md) · [Evaluation evidence](docs/evaluation.md)
 
+## Reviewer quick start
+
+Open the public app in a fresh tab. **Bengaluru · Demo** works without a password. For a reusable test login, choose **Create account**, use a unique username and fictional address, then sign out and log in again. This avoids showing another reviewer's cart or orders. MCP clients use the [fresh test-token flow](#connect-an-mcp-client).
+
+Turn on **Tool trace** and try “I have ₹300 and half an hour. Kuch spicy veg dikhao, no peanuts please.” Expect vegetarian picks with spice 4–5, a ₹300 ceiling, a 30-minute city estimate and the listed peanut exclusion. Try “show more”, “previous page” and then choose one dish. Check the preview and reply “no”. The quote closes and the cart stays intact.
+
 ## Try an order
 
 1. Open the app in a fresh browser session. Use the Bengaluru vegetarian demo, or select **Create account** to supply a username, password, address, city, diet, allergens and budget. A new demo gets its own identity. No shared credentials are needed.
@@ -136,7 +142,11 @@ The root FastAPI project builds the Vite frontend with `vercel.json` and serves 
 
 From a clean commit run `python -m scripts.check_submission` for required files, commit dates in IST and a limited credential scan of the current branch history. Review the diff as well.
 
-For the combined post-deploy check, activate the Python environment and run `bash scripts/check_live.sh` in Ubuntu. This runs deployment, follow-up, history and Inspector checks against the public URL. It uses the Linux Node runtime cached by the frontend build when present. Each check gets a fresh demo identity. The default run does not place an order. Adding `--simulate-orders` explicitly creates and attempts to cancel two simulated production orders. That test creates permanent demo records and needs to finish cancellation within the simulator window.
+After pushing, run `python -m scripts.check_public` in the local checkout. It compares public GitHub metadata and main with HEAD. The production check expects the Git-connected build to expose VERCEL_GIT_COMMIT_SHA to the server. Only a validated 12-character prefix appears in `/health`. If the revision is missing, check Vercel's system environment variable setting and the deployment source. Missing evidence does not establish an incorrect deployment.
+
+For the combined post-deploy check, activate the Python environment and run `bash scripts/check_live.sh` in Ubuntu. This runs deployment, follow-up, history and Inspector checks against the public URL. It waits for the deployed Git revision to match local HEAD before creating test customers. It uses the Linux Node runtime cached by the frontend build when present. Each check gets a fresh demo identity. The default run does not place an order. Adding `--simulate-orders` explicitly creates and attempts to cancel two simulated production orders. That test creates permanent demo records and needs to finish cancellation within the simulator window.
+
+For an additional language-provider check run `python -m scripts.smoke_limits --target production --compare`. It asks an unfamiliar speed question after two constrained searches and checks the fastest answer against the displayed ETAs. This is a behavioural test, separate from the deterministic score. It does not measure provider charges. It never approves an order.
 
 For just the deployment check after pushing to the connected main branch run `python -m scripts.check_deployment --target production --wait 180`. It waits for the Vite bundle with voice and suggested replies, plus the streaming routes. It creates one demo identity and saves search turns. It checks the HTML response, authentication, streamed event contents, saved answers and the empty cart. It stops before checkout. Verify event timing and order progress separately in a browser. The script cannot establish whether a proxy buffers partial responses.
 
@@ -150,5 +160,6 @@ Run `python -m scripts.smoke_followups --target production` to replay a fresh de
 - 25 December · Codex helped turn a dictation transcript into regression tests and implement contextual replies, combined option and quantity requests, and budget alternatives.
 - 25 December · Codex helped reproduce the disappearing first order, add the authenticated order list and shared delivery stream, and test multi-order chat, cancellation and UI recovery.
 - 25 December · Codex helped replay menu questions, preserve dish sizes, add safe name selection, test tab recovery and keep the second approval visible after a follow-up.
+- 25 December · Codex helped replay an unfamiliar bilingual request, normalize budget and duration phrases, add release checks and review the evaluation gaps.
 
 The public links can serve an earlier revision until these changes are deployed. This repository describes a competition simulation. Catalogue metadata and ETA estimates are limited to the supplied data.

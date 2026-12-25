@@ -83,3 +83,9 @@ The selection parser reads the option number and serving count separately. It us
 The conversation stores a result count, page offset, filters and at most three selectable rows. A page change repeats the authenticated search. Availability can change between pages. The stored count describes the last search. Selecting a dish by name requires an explicit command and a unique match on that page. The catalogue vocabulary retains both base names and variants. A unique spelling correction only initiates a read. The cart service validates the selected ID again.
 
 A pending high-value quote exposes a boolean for the final approval step. It is derived from the stored quote so that an intervening question or page reload cannot hide the final step. Internal approval IDs stay on the server. On startup the browser validates the stored session shape and requests the profile, last turn and cart in parallel. A failed read offers a retry without resending a write.
+
+## Release verification and trade-offs
+
+The API exposes a short Git revision when the deployment supplies a valid commit SHA. The release script waits for the expected revision before starting authenticated tests. This catches a backend-only change when the old and new frontend bundles are identical. A health response establishes process availability. Separate tests exercise the database, streaming, the external MCP client and language interpretation.
+
+For a stated total and serving count, search converts the stricter of the request and profile limits to a per-serving ceiling using integer division. A customer with ₹300 can spend exactly ₹300. “Under ₹300” means at most ₹299. The agent normalizes common spoken limits before requesting a structured interpretation. Unsupported wording can still require clarification. The server checks the full proposed cart again using catalogue prices.

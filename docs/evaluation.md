@@ -41,7 +41,7 @@ Start the seeded local API with Groq disabled on port 8001 as shown in the [READ
 python -m scripts.eval_dialogue --report "/tmp/twiggy-eval-$(date +%s).json"
 ```
 
-The report uses fresh timings. Use `bash scripts/check_release.sh` with both test ports free for the full local checks. A subsequent local run passed 83 unittest cases plus separate chat, MCP and order smoke checks. The added follow-up checks run separately from the scored dataset. A Chromium run checked refresh during review, quantity edits, the 31-minute city estimate, approval, cancellation and account sign-in.
+The report uses fresh timings. Use `bash scripts/check_release.sh` with both test ports free for the full local checks. A subsequent local run passed 87 unittest cases plus separate chat, MCP and order smoke checks. The added follow-up checks run separately from the scored dataset. A Chromium run checked refresh during review, quantity edits, the 31-minute city estimate, approval, cancellation and account sign-in.
 
 ## Integration observations
 
@@ -60,3 +60,9 @@ Run `python -m scripts.smoke_menu` against the local server on port 8001. The 15
 ## Regression example
 
 After showing dosa recommendations, the earlier selector sometimes interpreted “biryani” as an unclear choice among dosas. The new router checks for a fresh food request before selecting from previous options. The switch and count tests verify the active dish changes while allergies and the price cap survive. A second regression was “spicy” followed by “I want sweet”. The dessert search now clears the inherited spice preference while keeping price, time, diet and allergen constraints. The English and Hinglish checks cover both paths.
+
+### Bilingual production regression
+
+A live demo answered the supplied spicy vegetarian request correctly but asked for the restrictions again when given “I have ₹300 and half an hour. Kuch spicy veg dikhao, no peanuts please.” No search ran on that turn. In a separate comparison after the successful search, “Which one would get to my door the soonest?” identified the 17-minute option without a cart edit.
+
+The fix normalizes a stated rupee budget and half-hour duration before model interpretation. A stated ₹300 budget is inclusive. “Under ₹300” caps integer prices at ₹299. The local tests inspect the exact filters, including the union of profile and message allergens. The HTTP regression checks both phrasings and the empty cart. Re-run the production check after deploying. These examples are outside the scored sample.

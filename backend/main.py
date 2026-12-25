@@ -1,3 +1,5 @@
+import os
+import re
 from pathlib import Path
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -47,7 +49,9 @@ def root():
 # Health check endpoint
 @app.get("/health")
 def health_check():
+    revision = os.getenv("VERCEL_GIT_COMMIT_SHA", "")
     return {
+        "revision": revision[:12] if re.fullmatch(r"[0-9a-f]{40}", revision) else None,
         "status": "healthy",
         "service": "twiggy-commerce-api"
     }
