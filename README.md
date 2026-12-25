@@ -16,9 +16,15 @@ The agent handles search, follow-up selections and supported cart edits. “My u
 
 ## Implementation status
 
-The app includes signup, login, isolated profiles, filtered discovery, menu lookup, cart edits, quote approval, simulated delivery, cancellation and a live cart. Genie uses the same eight MCP tools as external clients. Chat streams search criteria, tool progress and reply lines over authenticated server-sent events. Turn on **Tool trace** for names, timings and outcomes. The latest order updates in chat and the cart panel. A browser refresh restores the latest reply and tool names. Voice and group orders are outside this build.
+The app includes signup, login, isolated profiles, filtered discovery, menu lookup, cart edits, quote approval, simulated delivery, cancellation and a live cart. Genie uses the same eight MCP tools as external clients. Chat streams search criteria, tool progress and reply lines over authenticated server-sent events. Turn on **Tool trace** for names, timings and outcomes. The latest order updates in chat and the cart panel. A browser refresh restores the latest reply and tool names. Voice input and read-aloud are available in supported browsers. Group orders are outside this build.
 
 For a Hinglish demo, start a fresh Bengaluru session. Try “kuch teekha”, then “kuch meetha dikhao”. The second request switches to desserts and drops the inherited spice requirement. Try “new search”, “bhai do dosa chahiye”, then “pehla wala” to review the first choice. “Okiee” leaves the review open. Reply “no” to decline. These phrases work with the optional model disabled.
+
+### Voice demo
+
+On HTTPS or localhost, tap the microphone, allow access and say “dosa without gluten”. Check the transcript before pressing Send. Select **Read aloud** under the latest response. Dictation uses the browser’s Indian English recognizer. It can mishear names, quantities and restrictions. A voice result only fills the draft, even when the transcript says “yes”. A preview still needs explicit approval. Type the request if dictation is unavailable.
+
+The browser may process speech online. The app sends no raw audio to the commerce API. Read-aloud uses the public reply without the order ID or tool trace. See [voice checks](docs/conversation-checks.md) for a manual test.
 
 ## Evaluation results
 
@@ -114,12 +120,14 @@ See [conversation checks](docs/conversation-checks.md) for the individual comman
 
 The root FastAPI project builds the Vite frontend with `vercel.json` and serves it on the same origin as the API and MCP gateway. The configured function region is Singapore. Set the database URL and optional Groq key as server-side variables. Apply the SQL files to the intended database before deploying. Verify the root page, public menu, authenticated chat and Inspector separately after each release. The health endpoint alone does not query PostgreSQL.
 
-After deployment run `python -m scripts.smoke_stream --target production`. It creates one demo identity and saves search turns. It checks the HTML response, authentication, streamed event contents, saved answers and the empty cart. It stops before checkout. Verify event timing and order progress separately in a browser. The script cannot establish whether a proxy buffers partial responses.
+From a clean commit run `python -m scripts.check_submission` for required files, commit dates in IST and a limited credential scan of the current branch history. Review the diff as well.
+
+After pushing to the connected main branch run `python -m scripts.check_deployment --target production --wait 180`. It waits for the Vite bundle with voice support and the new streaming routes. It creates one demo identity and saves search turns. It checks the HTML response, authentication, streamed event contents, saved answers and the empty cart. It stops before checkout. Verify event timing and order progress separately in a browser. The script cannot establish whether a proxy buffers partial responses.
 
 ## AI assistance log
 
 - 22–23 December 2026 · ChatGPT assisted with schema design, catalogue validation, FastAPI routes, order tests and investigating intermittent PostgreSQL disconnects.
 - 24 December · ChatGPT assisted with MCP integration, the React interface, deployment, conversation routing and the evaluation harness.
-- 25 December · Codex assisted with checkout ETA, approval boundary tests, Inspector checkout, SSE streams, English and Hinglish routing, hostile-description checks, reporting, local checks and documentation.
+- 25 December · Codex assisted with checkout ETA, approval boundary tests, Inspector checkout, SSE streams, English and Hinglish routing, hostile-description checks, dictation and read-aloud, deployment checks, reporting, local checks and documentation.
 
 The public links can serve an earlier revision until these changes are deployed. This repository describes a competition simulation. Catalogue metadata and ETA estimates are limited to the supplied data.

@@ -52,3 +52,12 @@ The local stream check creates a simulated order, waits for the restaurant to ac
 - After choosing an item, check the review card. Changing quantity should replace the quote. Decline and say “yes” again. The old quote must stay unusable.
 
 Search uses the authenticated city and estimated travel times. “New search” clears conversational price, ETA and spice preferences while retaining dietary restrictions. Profile limits always apply. The public MCP tools retain their existing output contracts. The web chat stores a compact selection and exposes a review without internal approval IDs. The language model can suggest an interpretation. Only the server executes authenticated tools and checks the order.
+
+## Voice checks
+
+1. In a fresh demo on HTTPS or localhost, dictate “dosa without gluten”. Check that the draft is editable and the cart remains empty until a selection.
+2. Send the search, start **Read aloud** and stop it. Confirm that the prices match the visible choices.
+3. Choose one dish. Dictate “yes” and wait. The preview should remain open. Clear the draft and decline with **No, keep cart**.
+4. Deny microphone access or use a browser without recognition. Repeat the search by typing. The text flow must still work.
+
+Automated Chromium checks used simulated recognition and synthesis events. A real device is needed to judge recognition accuracy and sound quality.

@@ -10,6 +10,9 @@ import {
   Code2,
   Leaf,
   MapPin,
+  Mic,
+  Square,
+  Volume2,
   Minus,
   Plus,
   ReceiptText,
@@ -41,6 +44,7 @@ import {
 } from './api'
 import { Genie, Dish, Bag } from './Art'
 import { Account } from './Account'
+import { useVoice } from './useVoice'
 import './style.css'
 
 const defaultCart: Cart = { items: [], total: 0 }
@@ -141,6 +145,7 @@ function App() {
   const [busy, setBusy] = useState(Boolean(session))
   const [problem, setProblem] = useState('')
   const [input, setInput] = useState('')
+  const voice = useVoice(setInput)
   const [showTrace, setShowTrace] = useState(false)
   const [partial, setPartial] = useState('')
   const [steps, setSteps] = useState<ToolStep[]>([])
@@ -158,6 +163,7 @@ function App() {
   const activeOrder = order?.order_id === oid ? order : null
 
   function identity(next: Session | null) {
+    voice.stop()
     setSession(next)
     setMode(null)
     setDrawer(false)
@@ -183,6 +189,7 @@ function App() {
     }
   }
   async function sync(auth = token) {
+    voice.stop()
     if (!auth) {
       setProblem('')
       setEntries([])
@@ -282,6 +289,7 @@ function App() {
   async function send(raw: string) {
     const text = raw.trim()
     if (!text || disabled || locked.current || text.length > 500) return
+    voice.stop()
     locked.current = true
     setBusy(true)
     setDrawer(false)
@@ -320,6 +328,10 @@ function App() {
       locked.current = false
     }
   }
+
+  useEffect(() => {
+    if (mode || drawer) voice.stop()
+  }, [mode, drawer])
 
   const openProfile = () => setMode('demo')
   const second = pending && turn?.tools.includes('place_order')
@@ -425,6 +437,17 @@ function App() {
                             )
                           })
                         )}
+                        {latest && voice.canRead && (
+                          <button
+                            type="button"
+                            className="speak-reply"
+                            disabled={busy}
+                            onClick={() => voice.read(answer.reply)}
+                          >
+                            {voice.reading ? <Square size={15} /> : <Volume2 size={15} />}
+                            {voice.reading ? 'Stop reading' : 'Read aloud'}
+                          </button>
+                        )}
                         {showTrace &&
                           (trace?.length ? (
                             <Trace steps={trace} />
@@ -499,23 +522,49 @@ function App() {
               className="composer"
               onSubmit={(e) => {
                 e.preventDefault()
-                void send(input)
+                if (!voice.listening) void send(input)
               }}
             >
               <input
                 aria-label="Message Genie"
                 maxLength={500}
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask for food in English or Hinglish…"
+                readOnly={voice.listening}
+                onChange={(e) => {
+                  if (voice.notice) voice.stop()
+                  setInput(e.target.value)
+                }}
+                placeholder={voice.listening ? 'Listening…' : 'Ask in English or Hinglish…'}
               />
-              <button disabled={disabled || !input.trim()} aria-label="Send message">
+              {voice.canDictate && (
+                <button
+                  type="button"
+                  className="dictate"
+                  aria-label={voice.listening ? 'Cancel dictation' : 'Dictate message'}
+                  aria-pressed={voice.listening}
+                  title={
+                    voice.listening
+                      ? 'Cancel dictation'
+                      : 'Dictate a draft. Your browser may process audio online.'
+                  }
+                  disabled={disabled}
+                  onClick={() => voice.dictate(input)}
+                >
+                  {voice.listening ? <Square /> : <Mic />}
+                </button>
+              )}
+              <button
+                disabled={disabled || voice.listening || !input.trim()}
+                aria-label="Send message"
+              >
                 <ArrowUp />
               </button>
             </form>
-            <div className="caption">
+            <div className="caption" role="status">
               <ShieldCheck />
-              You review every order before it's placed.
+              {voice.listening
+                ? 'Listening… Tap stop to discard.'
+                : voice.notice || "You review every order before it's placed."}
             </div>
           </div>
         </section>

@@ -948,3 +948,28 @@ legend {
   margin-top: 2px;
   font-size: 13px;
 }
+
+.composer .dictate {
+  background: #fff4e9;
+  color: #ad4017;
+}
+.composer .dictate[aria-pressed='true'] {
+  background: #963f20;
+  color: #fff;
+}
+.composer .dictate svg.lucide {
+  height: 19px;
+  width: 19px;
+  stroke-width: 2;
+}
+.speak-reply {
+  color: #864126;
+  padding: 7px 2px;
+  font-size: 13px;
+  gap: 6px;
+  margin-top: 4px;
+}
+.speak-reply svg.lucide {
+  height: 16px;
+  width: 16px;
+}
