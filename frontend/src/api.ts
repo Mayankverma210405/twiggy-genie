@@ -34,6 +34,19 @@ export type Order = {
   total: number
 }
 
+export type AccountOrder = Order & {
+  number: number
+  placed_at: string
+  items: Cart['items']
+}
+export type OrderBook = {
+  count: number
+  active: AccountOrder[]
+  active_total: number
+  history: AccountOrder[]
+  next_before: number | null
+}
+
 export const demo: Profile = { city: 'Bengaluru', diet: 'veg', allergens: [], budget: 1000 }
 export const diets: Record<string, string> = {
   veg: 'Vegetarian',
@@ -94,7 +107,7 @@ type FeedEvent =
   | ToolStep
   | { type: 'delta'; text: string }
   | { type: 'done'; chat: Chat }
-  | { type: 'order'; order: Order }
+  | { type: 'orders'; orders: OrderBook }
   | { type: 'error' | 'reset' }
 
 // fetch supports a bearer header and POST. Native EventSource has neither.

@@ -111,17 +111,21 @@ def _sync(uid, order_id, cancel=False):
                       AND id = %s
                 """, (status, uid, order_id))
 
-            quote = row["quote"]
+            return public_order(row, status)
 
-            return {
-                "order_id": row["id"],
-                "status": status,
-                "placed_at": row["placed_at"],
-                "restaurant": quote["restaurant"],
-                "items": quote["items"],
-                "total": quote["total"],
-                "can_cancel": status in CANCELLABLE
-            }
+
+def public_order(row, status):
+    quote = row["quote"]
+
+    return {
+        "order_id": row["id"],
+        "status": status,
+        "placed_at": row["placed_at"],
+        "restaurant": quote["restaurant"],
+        "items": quote["items"],
+        "total": quote["total"],
+        "can_cancel": status in CANCELLABLE
+    }
 
 
 # Public tracking service
@@ -143,3 +147,54 @@ def cancel_order(uid, order_id):
         raise TooLateToCancel()
 
     return order
+
+
+HISTORY_PAGE = 6
+
+
+@retry_disconnect(read_only=True)
+def order_book(uid, before=None):
+    """One database snapshot per customer. Return all active orders and one history page.
+
+    Sequence numbers are display labels, never authorization. The permanent
+    order UUID and authenticated owner still identify every mutation.
+    """
+    with get_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("""
+            WITH owned AS (
+                SELECT id, status, placed_at,
+                       row_number() OVER (ORDER BY placed_at, id) AS number,
+                       status NOT IN ('DELIVERED', 'CANCELLED')
+                         AND placed_at > statement_timestamp() - make_interval(secs => %s) AS active
+                FROM orders WHERE user_id = %s
+            ), visible AS (
+                SELECT * FROM owned WHERE active
+                UNION ALL
+                (SELECT * FROM owned WHERE NOT active
+                    AND number < COALESCE(%s::bigint, 9223372036854775807)
+                 ORDER BY number DESC LIMIT %s)
+            )
+            SELECT v.*, o.quote, statement_timestamp() AS checked_at,
+                   summary.total AS order_count
+            FROM (SELECT count(*) AS total FROM owned) summary
+            LEFT JOIN visible v ON TRUE
+            LEFT JOIN orders o ON v.id = o.id AND o.user_id = %s
+            ORDER BY v.number DESC
+        """, (STAGES[-1][0], uid, before, HISTORY_PAGE + 1, uid))
+        rows = cur.fetchall()
+
+    active, history = [], []
+    for row in rows:
+        if row["id"] is None:
+            continue
+        elapsed = (row["checked_at"] - row["placed_at"]).total_seconds()
+        status = status_at(row["status"], elapsed)
+        target = active if row["active"] else history
+        target.append({"number": row["number"], **public_order(row, status)})
+    return {
+        "count": rows[0]["order_count"] if rows else 0,
+        "active": active,
+        "active_total": sum(order["total"] for order in active),
+        "history": history[:HISTORY_PAGE],
+        "next_before": history[HISTORY_PAGE - 1]["number"] if len(history) > HISTORY_PAGE else None,
+    }

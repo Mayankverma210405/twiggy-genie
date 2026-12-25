@@ -16,9 +16,17 @@ The agent handles search, follow-up selections and supported cart edits. “My u
 
 ## Implementation status
 
-The app includes signup, login, isolated profiles, filtered discovery, menu lookup, cart edits, quote approval, simulated delivery, cancellation and a live cart. Genie uses the same eight MCP tools as external clients. Chat streams search criteria, tool progress and reply lines over authenticated server-sent events. Turn on **Tool trace** for names, timings and outcomes. The latest order updates in chat and the cart panel. A browser refresh restores the latest reply and tool names. Voice input and read-aloud are available in supported browsers. Group orders are outside this build.
+The app includes signup, login, isolated profiles, filtered discovery, menu lookup, cart edits, quote approval, simulated delivery, cancellation and a live cart. Genie uses the same eight MCP tools as external clients. Chat streams search criteria, tool progress and reply lines over authenticated server-sent events. Turn on **Tool trace** for names, timings and outcomes. All active orders update in the side panel. Chat shows up to two live delivery cards and a link to the full list. A browser refresh restores the latest reply and tool names. Voice input and read-aloud are available in supported browsers. Group orders are outside this build.
 
 For a Hinglish demo, start a fresh Bengaluru session. Try “kuch teekha”, then “kuch meetha dikhao”. The second request switches to desserts and drops the inherited spice requirement. Try “new search”, “bhai do dosa chahiye”, then “pehla wala” to review the first choice. “Okiee” leaves the review open. Reply “no” to decline. These phrases work with the optional model disabled.
+
+### Multiple deliveries
+
+In the Bengaluru demo, try “under ₹300”, “spicy”, “option 2” and check the ₹184 Kadai Paneer preview before replying “yes”. Then choose **Place another order**, **Show menu** and **Option 2**. Check the separate ₹341 Medu Vada preview. After approval both deliveries should be visible together if the first is still in progress. The cart budget applies per order. The ₹525 in progress is the sum of active orders.
+
+- Ask “my orders” or “what’s on the way?”. Use “track order 1” for a specific order. With multiple deliveries, “track my order” asks which one. A number in the next reply selects a tracking record.
+- Open **Your orders** to see all active deliveries, cancel a particular eligible order or page through **Past orders**. On a phone, tap a delivery update or the shopping bag. Chat cancellation requests direct you to the confirmation control.
+- Refreshing the page restores orders for the current identity. Signed-in customers can log in again for their account history. A demo uses a tab session and a temporary identity. Starting a new demo creates a different user. The conversation stores the last reply, not a full transcript.
 
 ### Voice demo
 
@@ -122,7 +130,9 @@ The root FastAPI project builds the Vite frontend with `vercel.json` and serves 
 
 From a clean commit run `python -m scripts.check_submission` for required files, commit dates in IST and a limited credential scan of the current branch history. Review the diff as well.
 
-After pushing to the connected main branch run `python -m scripts.check_deployment --target production --wait 180`. It waits for the Vite bundle with voice and suggested replies, plus the streaming routes. It creates one demo identity and saves search turns. It checks the HTML response, authentication, streamed event contents, saved answers and the empty cart. It stops before checkout. Verify event timing and order progress separately in a browser. The script cannot establish whether a proxy buffers partial responses.
+For the combined post-deploy check, activate the Python environment and run `bash scripts/check_live.sh` in Ubuntu. This runs deployment, follow-up, history and Inspector checks against the public URL. It uses the Linux Node runtime cached by the frontend build when present. Each check gets a fresh demo identity. The default run does not place an order. Adding `--simulate-orders` explicitly creates and attempts to cancel two simulated production orders. That test creates permanent demo records and needs to finish cancellation within the simulator window.
+
+For just the deployment check after pushing to the connected main branch run `python -m scripts.check_deployment --target production --wait 180`. It waits for the Vite bundle with voice and suggested replies, plus the streaming routes. It creates one demo identity and saves search turns. It checks the HTML response, authentication, streamed event contents, saved answers and the empty cart. It stops before checkout. Verify event timing and order progress separately in a browser. The script cannot establish whether a proxy buffers partial responses.
 
 Run `python -m scripts.smoke_followups --target production` to replay a fresh demo up to an over-budget selection. It verifies the saved alternatives and an empty cart. The local version also previews a valid alternative and declines it. See [follow-up checks](docs/conversation-checks.md#spoken-choices-and-budget-recovery).
 
@@ -132,5 +142,6 @@ Run `python -m scripts.smoke_followups --target production` to replay a fresh de
 - 24 December · ChatGPT assisted with MCP integration, the React interface, deployment, conversation routing and the evaluation harness.
 - 25 December · Codex assisted with checkout ETA, approval boundary tests, Inspector checkout, SSE streams, English and Hinglish routing, hostile-description checks, dictation and read-aloud, deployment checks, reporting, local checks and documentation.
 - 25 December · Codex helped turn a dictation transcript into regression tests and implement contextual replies, combined option and quantity requests, and budget alternatives.
+- 25 December · Codex helped reproduce the disappearing first order, add the authenticated order list and shared delivery stream, and test multi-order chat, cancellation and UI recovery.
 
 The public links can serve an earlier revision until these changes are deployed. This repository describes a competition simulation. Catalogue metadata and ETA estimates are limited to the supplied data.

@@ -10,6 +10,7 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    Query,
     Response
 )
 
@@ -24,6 +25,7 @@ from backend.services.tracking import (
     OrderNotFound,
     TooLateToCancel,
     track_order,
+    order_book,
     cancel_order
 )
 
@@ -99,6 +101,60 @@ def run_action(action, user, order_id, response):
         ) from exc
 
 
+class AccountOrder(OrderStatus):
+    number: int
+
+
+class OrderBook(BaseModel):
+    count: int
+    active: list[AccountOrder]
+    active_total: int
+    history: list[AccountOrder]
+    next_before: int | None
+
+
+@router.get("", response_model=OrderBook)
+def list_orders(response: Response, before: int | None = Query(None, ge=1, le=2**63-1),
+                user=Depends(current_user)):
+    return run_action(order_book, user, before, response)
+
+
+def watch(initial, snapshot, kind, finished):
+    async def updates():
+        current = initial
+        last = None
+        # Short streams allow re-authentication and work on bounded runtimes.
+        # No connection is checked out between reads.
+        for tick in range(7):
+            if tick:
+                await asyncio.sleep(3)
+                try:
+                    current = await snapshot()
+                except HTTPException:
+                    yield event({"type": "error"})
+                    return
+            if current != last:
+                last = current
+                yield event({"type": kind, kind: current})
+                if finished(current):
+                    return
+            elif tick % 3 == 0:
+                yield ": keep-alive\n\n"
+
+    return stream(updates())
+
+
+# Declare the static route before /{order_id}. One short-lived stream
+# covers all current deliveries, even when the newest one gets cancelled.
+@router.get("/events", response_class=StreamingResponse)
+async def account_events(response: Response, user=Depends(current_user)):
+    async def snapshot():
+        raw = await run_in_threadpool(run_action, order_book, user, None, response)
+        return OrderBook.model_validate(raw).model_dump(mode="json")
+
+    return watch(await snapshot(), snapshot, "orders", lambda book: not book["active"])
+
+
 @router.get(
     "/{order_id}",
     response_model=OrderStatus
@@ -144,25 +200,4 @@ async def order_events(order_id: UUID, response: Response, user=Depends(current_
     # Verify ownership first so an unknown or foreign order returns HTTP 404.
     initial = await snapshot()
 
-    async def updates():
-        current = initial
-        last = None
-        # Short streams allow re-authentication and work on bounded runtimes.
-        # No connection is checked out between reads.
-        for tick in range(7):
-            if tick:
-                await asyncio.sleep(3)
-                try:
-                    current = await snapshot()
-                except HTTPException:
-                    yield event({"type": "error"})
-                    return
-            if current["status"] != last:
-                last = current["status"]
-                yield event({"type": "order", "order": current})
-                if last in {"CANCELLED", "DELIVERED"}:
-                    return
-            elif tick % 3 == 0:
-                yield ": keep-alive\n\n"
-
-    return stream(updates())
+    return watch(initial, snapshot, "order", lambda row: row["status"] in {"CANCELLED", "DELIVERED"})

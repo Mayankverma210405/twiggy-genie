@@ -21,7 +21,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
-  Truck,
   X,
 } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
@@ -29,7 +28,6 @@ import '@fontsource-variable/fraunces'
 import '@fontsource-variable/fraunces/wght-italic.css'
 import {
   api,
-  feed,
   chatTurn,
   type ToolStep,
   demo,
@@ -40,11 +38,11 @@ import {
   type Profile,
   type Cart,
   type Chat,
-  type Order,
 } from './api'
 import { Genie, Dish, Bag } from './Art'
 import { Account } from './Account'
 import { useVoice } from './useVoice'
+import { Orders, DeliveryNotes, useOrders } from './Orders'
 import './style.css'
 
 const defaultCart: Cart = { items: [], total: 0 }
@@ -55,14 +53,6 @@ const suggestions = [
 ]
 type Entry = { question?: string; answer?: Chat; steps?: ToolStep[] }
 
-const stageText: Record<string, string> = {
-  PLACED: 'Waiting for the restaurant',
-  ACCEPTED: 'The restaurant accepted your order',
-  PREPARING: 'The kitchen is preparing your food',
-  OUT_FOR_DELIVERY: 'Your food is on the way',
-  DELIVERED: 'Your food has arrived',
-  CANCELLED: 'Your order was cancelled',
-}
 const toolLabels: Record<string, string> = {
   search_restaurants: 'Checking menus',
   get_menu: 'Reading the menu',
@@ -150,8 +140,6 @@ function App() {
   const [partial, setPartial] = useState('')
   const [steps, setSteps] = useState<ToolStep[]>([])
   const running = steps.find((step) => step.phase === 'start')
-  const [order, setOrder] = useState<Order | null>(null)
-  const [trackingError, setTrackingError] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
   const locked = useRef(false)
   const token = session?.token || ''
@@ -160,7 +148,11 @@ function App() {
   const qty = cart.items.reduce((sum, item) => sum + item.quantity, 0)
   const oid = turn?.last_order_id
   const disabled = busy || !!problem
-  const activeOrder = order?.order_id === oid ? order : null
+  const {book, failure, refresh} = useOrders(token,oid)
+  function openOrders() {
+    if (window.matchMedia('(max-width: 850px)').matches) setDrawer(true)
+    requestAnimationFrame(() => document.getElementById('orders')?.scrollIntoView({block:'nearest'}))
+  }
 
   function identity(next: Session | null) {
     voice.stop()
@@ -168,8 +160,6 @@ function App() {
     setMode(null)
     setDrawer(false)
     setInput('')
-    setOrder(null)
-    setTrackingError(false)
     setProfile(demo)
     setTurn(null)
     setEntries([])
@@ -204,6 +194,7 @@ function App() {
       ])
       setProfile(person)
       setTurn(chat)
+      if (problem) refresh()
       setCart(basket)
       setEntries(chat.version ? [{ answer: chat }] : [])
       setProblem('')
@@ -218,7 +209,7 @@ function App() {
   }, [])
   useEffect(() => {
     scroll.current?.scrollTo({ top: scroll.current.scrollHeight })
-  }, [entries, busy, problem, partial, steps, activeOrder?.status])
+  }, [entries, busy, problem, partial, steps, book?.count, book?.active.length])
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') setDrawer(false)
@@ -226,66 +217,6 @@ function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-  const finished = !!activeOrder && ['DELIVERED', 'CANCELLED'].includes(activeOrder.status)
-  useEffect(() => {
-    if (!oid || !token || finished) return
-    const controller = new AbortController()
-    const { signal } = controller
-    let timer: number
-    const path = 'orders/' + oid
-    let ended = false
-    function accept(next: Order) {
-      if (signal.aborted || next.order_id !== oid) return
-      ended = ['DELIVERED', 'CANCELLED'].includes(next.status)
-      setOrder((old) => (old?.order_id === oid && old.status === 'CANCELLED' ? old : next))
-      setTrackingError(false)
-    }
-    async function watch() {
-      let delay = 500
-      let received = false
-      try {
-        await feed(
-          path + '/events',
-          token,
-          AbortSignal.any([signal, AbortSignal.timeout(35000)]),
-          (item) => {
-            if (item.type === 'order') {
-              received = true
-              accept(item.order)
-            }
-          },
-        )
-        if (!received) throw new Error('Missing order snapshot')
-      } catch {
-        if (signal.aborted) return
-        delay = 5000
-        try {
-          accept(await api<Order>(path, token))
-        } catch {
-          if (!signal.aborted) setTrackingError(true)
-          delay = 12000
-        }
-      }
-      if (!signal.aborted && !ended) timer = window.setTimeout(watch, delay)
-    }
-    void watch()
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [oid, token, finished])
-  async function cancel() {
-    if (!activeOrder || busy || !window.confirm('Cancel this order?')) return
-    setBusy(true)
-    try {
-      setOrder(await api<Order>('orders/cancel', token, { order_id: activeOrder.order_id }))
-    } catch {
-      setTrackingError(true)
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function send(raw: string) {
     const text = raw.trim()
     if (!text || disabled || locked.current || text.length > 500) return
@@ -317,6 +248,7 @@ function App() {
       setPartial('')
       setSteps([])
       setTurn(next)
+      if (/\b(?:orders?|deliveries|tracking)\b/i.test(text) && next.last_order_id === oid) refresh()
       setEntries((prev) => [...prev.slice(0, -1), { question: text, answer: next, steps: trace }])
       setCart(await api<Cart>('cart', auth))
     } catch (e) {
@@ -511,17 +443,7 @@ function App() {
                 {showTrace && steps.length > 0 && <Trace steps={steps} />}
               </div>
             )}
-            {activeOrder && (
-              <div className="delivery-note" role="status">
-                <Truck size={18} />
-                <div>
-                  <strong>{stageText[activeOrder.status]}</strong>
-                  <small>
-                    {activeOrder.restaurant} · {money(activeOrder.total)} · Simulated delivery
-                  </small>
-                </div>
-              </div>
-            )}
+            {!!book?.count && <DeliveryNotes book={book} open={openOrders} />}
             {problem && (
               <div role="alert">
                 {problem}{' '}
@@ -680,28 +602,7 @@ function App() {
               />
             </div>
           </div>
-          {(activeOrder || trackingError) && (
-            <div className="card side tracking">
-              <h2>
-                <Truck />
-                Latest order
-              </h2>
-              {activeOrder && (
-                <>
-                  <p>
-                    {activeOrder.restaurant} · {money(activeOrder.total)}
-                  </p>
-                  <strong>{activeOrder.status.replaceAll('_', ' ')}</strong>
-                  {activeOrder.can_cancel && (
-                    <button className="outline" disabled={busy} onClick={cancel}>
-                      Cancel order
-                    </button>
-                  )}
-                </>
-              )}
-              {trackingError && <p role="alert">Check the latest order status before retrying.</p>}
-            </div>
-          )}
+          <Orders key={token} token={token} book={book} refresh={refresh} failure={failure} busy={busy}/>
           <div className="card side preferences">
             <div className="row">
               <h2>

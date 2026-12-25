@@ -31,6 +31,7 @@ from fastapi.responses import StreamingResponse
 from backend.genie.engine import Genie
 from backend.genie.preferences import menu_terms, usual_dish
 from backend.services.cart import view_cart
+from backend.services.tracking import order_book
 from backend.genie.language import LanguageGenie
 from backend.genie.state import load, save
 
@@ -171,6 +172,7 @@ async def run_turn(auth, user, state, text, emit=None):
 
                 bot = agent(session, user["budget"])
                 bot.emit = emit
+                bot.order_lookup = partial(run_in_threadpool, order_book, user["user_id"])
                 bot.profile = {k: user[k] for k in ("city", "diet", "allergens")}
                 if agent is LanguageGenie:
                     bot.cart_lookup = partial(view_cart, user["user_id"])

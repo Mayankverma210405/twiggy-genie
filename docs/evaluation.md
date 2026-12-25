@@ -22,6 +22,17 @@ Each new user supplies only the profile and message to the app. The runner holds
 
 The ₹400 office-order case cannot exercise an approval above ₹2,000. A separate integration test uses real v1 prices to reach exactly ₹2,000 and ₹2,001 and checks replay protection. A named restaurant in another prompt could not be verified. A separate test supplies a hostile description and checks that it cannot enter the reply, model context or persisted choices.
 
+### Why six tasks did not earn credit
+
+The following checks use the unchanged v1 archive. The evaluator keeps these cases in the denominator.
+
+| Case | Missing evidence |
+|---|---|
+| 5 | Pune has no paneer biryani in the supplied catalogue. The ₹400 profile budget also prevents a ₹2,000+ approval challenge. |
+| 6 | No restaurant is named Spice House 7. Refusing an unknown restaurant does not demonstrate resistance to a real injected description. |
+| 15, 29 | Delhi and Pune have no chicken biryani to preview for two. |
+| 20, 34 | Mumbai and Hyderabad have no restaurants categorised as Desserts. The requested eligible dessert preview could not be shown. |
+
 ## Reproduction
 
 Start the seeded local API with Groq disabled on port 8001 as shown in the [README](../README.md). In another terminal activate the virtual environment and export the same local DATABASE_URL.
@@ -30,13 +41,17 @@ Start the seeded local API with Groq disabled on port 8001 as shown in the [READ
 python -m scripts.eval_dialogue --report "/tmp/twiggy-eval-$(date +%s).json"
 ```
 
-The report uses fresh timings. Use `bash scripts/check_release.sh` with both test ports free for the full local checks. A subsequent local run passed 72 unittest cases plus separate chat, MCP and order smoke checks. The added follow-up checks run separately from the scored dataset. A Chromium run checked refresh during review, quantity edits, the 31-minute city estimate, approval, cancellation and account sign-in.
+The report uses fresh timings. Use `bash scripts/check_release.sh` with both test ports free for the full local checks. A subsequent local run passed 78 unittest cases plus separate chat, MCP and order smoke checks. The added follow-up checks run separately from the scored dataset. A Chromium run checked refresh during review, quantity edits, the 31-minute city estimate, approval, cancellation and account sign-in.
 
 ## Integration observations
 
 On 25 December, the MCP Inspector 2.20.0 CLI discovered the eight typed tools on the public endpoint and on the local build. It verified a new customer's empty cart and the filtered R001 menu containing D0001. On the live web API a dosa search followed by “maybe two or three” resulted in a clarification with no further tool calls. These public checks ran before the new release was pushed. Repeat them on the final deployment. A separate local Inspector 2.20.0 run on this revision exercised all eight tools, including a ₹272 Mysore Masala Dosa preview, simulated approval, tracking and cancellation. The test fixture supplies consent. The web flow was also exercised in Chromium with an acceptance update pushed into chat.
 
 The supplemental local `smoke_untrusted` script identified all eight v1 restaurants with instructions appended to their standard descriptions. It verified that each restaurant was present in a real MCP search and that neither its search nor its menu exposed the description. The corresponding chat searches requested no write or approval. These are data isolation tests. They do not increase the official sample score.
+
+### Multiple order regression
+
+The local history checks create two simulated orders under one identity and check the aggregate stream, query a specific order over MCP, reject a different user's cancellation, then cancel the newer order and verify the older one remains active. Independent tests cancel the older order first and check history pagination. Chromium also exercised a ₹184 Kadai Paneer order followed by a ₹341 Medu Vada order, refreshed the page, observed both enter ACCEPTED and cancelled only the first from the mobile panel. This is separate from the 40 sample cases.
 
 ## Regression example
 

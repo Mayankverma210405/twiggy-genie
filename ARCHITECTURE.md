@@ -59,8 +59,16 @@ The simulator avoids background jobs. Its accelerated state clock is independent
 
 - `POST /api/chat` returns one JSON response for tests and integrations. The browser uses `POST /api/chat/stream` with the same body and bearer authentication. Both reserve a version before starting work. The stream emits provisional search criteria before the MCP read, then tool start and end events. A failed search can reset provisional text. Final reply lines and the completed review are sent after saving the turn. Groq supplies structured interpretation, so no raw model tokens are shown.
 - The browser accepts approval controls only from a completed saved reply. A lost response requires a read-only sync. It never resends the write automatically. The application retains the running task if the client disconnects, but a process termination can still interrupt it. A 90-second lease bounds a stuck turn.
-- `GET /api/orders/{order_id}/events` verifies ownership before returning a stream. Each connection sends the current snapshot and checks for changes every three seconds for up to 18 seconds. Each check releases its database connection before sleeping. Reconnecting fetches the current status and rechecks authentication. A failed stream falls back to reading the current order. Tracking stops on delivery, cancellation or sign-out. This design trades repeated reads for a simple simulator without a separate message broker.
+- `GET /api/orders/{order_id}/events` verifies ownership before returning a stream. Each connection sends the current snapshot and checks for changes every three seconds for up to 18 seconds. Each check releases its database connection before sleeping. Reconnecting fetches the current status and rechecks authentication. The single-order stream ends on delivery or cancellation. This design trades repeated reads for a simple simulator without a separate message broker.
 - The browser uses fetch with a bearer header for both streams. Approval IDs, tool arguments and raw tool outputs stay out of the trace.
+
+## Order history and live deliveries
+
+The browser reads `GET /api/orders/events` with the same bearer header. Each event contains the authenticated account's current orders, their combined value and the first six terminal orders. The browser reconnects while any delivery is active. It reloads on placement, cancellation, refresh and returning to the tab. On a stream failure it falls back to `GET /api/orders`. Older pages use `?before=<next_before>`. Paging never filters out active deliveries.
+
+The list query derives the lifecycle from the database clock using the same milestones as single-order tracking. It does not lock or update every order on every poll. Only the existing single-order operations synchronize the persisted status. Cancellation still rechecks the time and owner under a row lock. One stream handles all deliveries. Numbering scans one user's order keys in creation order, which is reasonable for this simulator. At higher volume, a stored per-user sequence and incremental change events could reduce that work.
+
+The web chat looks up order numbers from the authenticated account, then calls the existing MCP `track_order` tool for an individual order. The account-wide summary is a private read like the preference lookup. The eight public tools are unchanged. Only an owned UUID identifies a cancellation. Display numbers and the chat's last order ID are never proof of ownership. Changing the topic to tracking clears any chat approval and leaves the basket intact.
 
 ## Voice input and output
 

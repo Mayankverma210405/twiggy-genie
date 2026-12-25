@@ -2,6 +2,7 @@ import re
 from time import perf_counter
 from backend.genie.edits import edit_turn
 from backend.genie import selection
+from backend.genie.orders import order_turn
 from backend.genie.phrases import ACK, edit_phrase, exclusions
 
 from backend.genie.intent import Intent, parse
@@ -51,6 +52,7 @@ class Genie:
 
         # Most recently placed order
         self.order_id = None
+        self.order_lookup = None
 
         # MCP calls made during the current message
         self.trace = []
@@ -138,6 +140,11 @@ class Genie:
         try:
 
             msg = exclusions(clean(text))
+            if self.pending and msg in {"yes", "confirm", "haan", "ha"} and "?" in text:
+                return "I haven’t placed the order. Please review the total and reply yes or no."
+            answer = await order_turn(self, msg, previous)
+            if answer is not None:
+                return answer
             if re.fullmatch(ACK, msg):
                 if self.pending:
                     return "Your order is still waiting for approval. Place it? Reply yes or no."
@@ -224,7 +231,7 @@ class Genie:
                     self.question = "browse"
                     self.suggestions = ["Show menu"]
                     return f"Your delivery city is {city}. I can only show food available there. Browse {city}?"
-            if msg in {"hi", "hello", "hey", "something nice", "surprise me", "kuch acha"}:
+            if msg in {"hi", "hello", "hey", "hellp", "help", "helo", "something nice", "surprise me", "kuch acha"}:
                 self.pending, self.options = None, []
                 return self.ask_taste()
             if msg in {"how many", "how many options", "how many are there"} and self.browse.get("max_price") is not None:
@@ -431,7 +438,8 @@ class Genie:
 
             # Remember the completed order
             self.order_id = order["order_id"]
-            self.browse = {}
+            self.suggestions = ["My orders", "Place another order"]
+            self.browse = {k: v for k, v in self.browse.items() if k in {"allergens", "diet"}}
             self.filters = {}
             self.quantity = 1
 

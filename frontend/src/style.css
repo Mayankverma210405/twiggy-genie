@@ -988,3 +988,46 @@ legend {
 .follow-ups button.outline:enabled:hover {
   background: #fff3e6;
 }
+
+/* Simultaneous deliveries and account history */
+.dispatch {
+  display: grid;
+  gap: 8px;
+  flex: none;
+}
+.dispatch .delivery-note {
+  text-align: left;
+  justify-content: flex-start;
+  font-weight: 450;
+  width: 100%;
+}
+.dispatch .delivery-note:hover { background: #eef1de; color: #40522e; }
+.dispatch .cancelled { background: #fcf0e9; color: #914722; }
+.orders-link, .cancel-one { color: #ab411a; font-size: 13px; min-height: 32px; }
+.tracking { min-width: 0; gap: 12px; scroll-margin: 16px; }
+.tracking > .row button { padding: 6px; color: var(--muted); }
+.tracking > .row button svg { width: 16px; height: 16px; }
+.order-notice, .active-total {
+  padding: 9px 12px;
+  background: #f3f6e9;
+  color: #40522e;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.order-record { display: grid; gap: 5px; font-size: 14px; overflow-wrap: anywhere; }
+.order-record + .order-record, .order-history { border-top: 1px dashed var(--edge); padding-top: 12px; }
+.order-record > .row > :last-child { flex-shrink: 0; }
+.order-record .order-time, .order-record details { color: var(--muted); font-size: 12px; }
+.order-record details code { font-size: 11px; }
+.order-record summary, .order-history summary { cursor: pointer; }
+.order-record .stage, .order-record .delivered { color: #486436; font-size: 12px; }
+.order-record .cancelled { color: #a3421e; }
+.order-stages { display: flex; gap: 4px; margin-top: 6px; }
+.order-stages i { flex: 1; height: 5px; background: #eeeae3; border-radius: 6px; }
+.order-stages .reached { background: #729152; }
+.order-history > summary { font-size: 14px; font-weight: 650; }
+.order-history > summary svg { vertical-align: middle; margin-inline: 4px; }
+.order-history > article, .order-history button { margin-top: 14px; }
+.dispatch .delivery-note small { padding: 0; background: transparent; color: inherit; }
+.dispatch .delivery-note { overflow-wrap: anywhere; text-align: left; }
+.tracking { grid-template-columns: minmax(0, 1fr); }

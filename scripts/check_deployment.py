@@ -12,7 +12,7 @@ from scripts.verify_inspector import TARGETS
 
 def check_bundle(client):
     paths = client.get("/openapi.json").raise_for_status().json()["paths"]
-    for path in ("/api/chat/stream", "/api/orders/{order_id}/events"):
+    for path in ("/api/chat/stream", "/api/orders/{order_id}/events", "/api/orders", "/api/orders/events"):
         if path not in paths:
             return f"API is missing {path}"
     home = client.get("/").raise_for_status()
@@ -20,8 +20,8 @@ def check_bundle(client):
     if not match:
         return "No Vite entry script on the homepage"
     bundle = client.get(match[1]).raise_for_status().text
-    if not all(word in bundle for word in ("chat/stream", "Dictate message", "Read aloud", "wrap follow-ups")):
-        return "Frontend is missing the streaming, voice or follow-up controls"
+    if not all(word in bundle for word in ("chat/stream", "Dictate message", "Read aloud", "wrap follow-ups", "Refresh orders")):
+        return "Frontend is missing the streaming, voice, follow-up or order controls"
     print("PASS streaming API routes and frontend bundle", match[1])
     return None
 
