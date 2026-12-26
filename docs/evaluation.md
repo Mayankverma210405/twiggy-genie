@@ -41,11 +41,11 @@ Start the seeded local API with Groq disabled on port 8001 as shown in the [READ
 python -m scripts.eval_dialogue --report "/tmp/twiggy-eval-$(date +%s).json"
 ```
 
-The report uses fresh timings. Use `bash scripts/check_release.sh` with both test ports free for the full local checks. A subsequent local run passed 87 unittest cases plus separate chat, MCP and order smoke checks. The added follow-up checks run separately from the scored dataset. A Chromium run checked refresh during review, quantity edits, the 31-minute city estimate, approval, cancellation and account sign-in.
+The report uses fresh timings. Use `bash scripts/check_release.sh` with both test ports free for the full local checks. An earlier local run passed 87 unittest cases plus separate chat, MCP and order smoke checks. The added follow-up checks run separately from the scored dataset. A Chromium run checked refresh during review, quantity edits, the 31-minute city estimate, approval, cancellation and account sign-in.
 
 ## Integration observations
 
-On 25 December, the MCP Inspector 2.20.0 CLI discovered the eight typed tools on the public endpoint and on the local build. It verified a new customer's empty cart and the filtered R001 menu containing D0001. On the live web API a dosa search followed by “maybe two or three” resulted in a clarification with no further tool calls. These public checks ran before the new release was pushed. Repeat them on the final deployment. A separate local Inspector 2.20.0 run on this revision exercised all eight tools, including a ₹272 Mysore Masala Dosa preview, simulated approval, tracking and cancellation. The test fixture supplies consent. The web flow was also exercised in Chromium with an acceptance update pushed into chat.
+On 25 December, the MCP Inspector 2.20.0 CLI discovered the eight typed tools on the public endpoint and on the local build. It verified a new customer's empty cart and the filtered R001 menu containing D0001. On the live web API a dosa search followed by “maybe two or three” resulted in a clarification with no further tool calls. These public checks ran before the new release was pushed. Repeat them on the final deployment. A separate local Inspector 2.20.0 run on that earlier build exercised all eight tools, including a ₹272 Mysore Masala Dosa preview, simulated approval, tracking and cancellation. The test fixture supplies consent. The web flow was also exercised in Chromium with an acceptance update pushed into chat.
 
 The supplemental local `smoke_untrusted` script identified all eight v1 restaurants with instructions appended to their standard descriptions. It verified that each restaurant was present in a real MCP search and that neither its search nor its menu exposed the description. The corresponding chat searches requested no write or approval. These are data isolation tests. They do not increase the official sample score.
 
@@ -65,4 +65,22 @@ After showing dosa recommendations, the earlier selector sometimes interpreted �
 
 A live demo answered the supplied spicy vegetarian request correctly but asked for the restrictions again when given “I have ₹300 and half an hour. Kuch spicy veg dikhao, no peanuts please.” No search ran on that turn. In a separate comparison after the successful search, “Which one would get to my door the soonest?” identified the 17-minute option without a cart edit.
 
-The fix normalizes a stated rupee budget and half-hour duration before model interpretation. A stated ₹300 budget is inclusive. “Under ₹300” caps integer prices at ₹299. The local tests inspect the exact filters, including the union of profile and message allergens. The HTTP regression checks both phrasings and the empty cart. Re-run the production check after deploying. These examples are outside the scored sample.
+The fix normalizes a stated rupee budget and half-hour duration before model interpretation. A stated ₹300 budget is inclusive. “Under ₹300” caps integer prices at ₹299. The local tests inspect the exact filters, including the union of profile and message allergens. The HTTP regression checks both phrasings and the empty cart. The 26 December production check passed both phrasings. These examples are outside the scored sample.
+
+## 26 December release checks
+
+The checks below used [revision `1d37c0ac4c54`](https://github.com/Mayankverma210405/twiggy-genie/commit/1d37c0ac4c5464f3625cc359790cf79c526af01c). The public API reported that revision and the deployed JavaScript matched the local build byte for byte. The archived JSON above still describes the 25 December run.
+
+| Scope | Observed result |
+|---|---|
+| Local release | The frontend built, the seeded catalogue passed validation across 120 restaurants and 3,000 dishes, and all 110 unittest cases passed. The separate smoke checks also passed. |
+| Local dialogue replay | 34/40 successes across 13 distinct prompts, 0/40 observed constraint violations, 2.5 mean tool calls. Mean case time was 148.7 ms and p95 was 245.6 ms. Groq was disabled. |
+| Public web and chat | A fresh Chromium session at 390 × 844 displayed meal choices and a ₹544 corrected total. Reload restored the choices. API checks covered streamed replies, menu paging, bilingual budget filters and an empty cart after browsing. |
+| Public MCP | Anonymous chat and MCP requests returned HTTP 401. Inspector discovered all eight typed tools and called `view_cart` and `get_menu` using a fresh demo identity. |
+| Public simulated orders | Two separate approvals created orders for ₹272 and ₹343. Tracking showed both. Another account could not cancel the first. Cancelling the newer order left ₹272 active, then cancelling the first left both in history. |
+
+The order test used the web chat and order API. The separate Inspector check only read data. To repeat the order test, run `python -m scripts.smoke_history --target production --simulate-orders`. It creates two permanent demo records and attempts cancellation within the simulator window. No payment is involved.
+
+### A regression outside the 40 cases
+
+A customer can add a restriction after seeing a quote. In [the late-restriction test](../tests/test_bot_review.py), a Bengaluru customer previews Dabeli D2718, then says “I am allergic to dairy and peanuts”. The dish lists peanut. The test starts a new search, requests checkout and replies “yes”. It expects a conflict, no placement and an unchanged basket that the customer can still remove. This checks whether the restriction survives the topic change and whether the earlier approval path has closed.
